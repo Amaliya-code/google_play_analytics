@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row g-4 mb-4">
+    <!-- Upload CSV Form + Live Preview -->
+    <div class="col-lg-7">
+        <div class="card-modern p-4 h-100">
+            <h2 class="h5 fw-bold mb-1">Upload Dataset CSV Baru</h2>
+            <p class="text-muted small mb-3">Unggah file CSV (maks. 50 MB). Anda dapat mempreview struktur data terlebih dahulu sebelum menyimpan dan memproses dengan Pandas.</p>
+
+            <form method="post" action="{% url 'datasets:upload' %}" enctype="multipart/form-data" id="uploadForm">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ upload_form.name.label }}</label>
+                    {{ upload_form.name }}
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ upload_form.description.label }}</label>
+                    {{ upload_form.description }}
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ upload_form.csv_file.label }}</label>
+                    {{ upload_form.csv_file }}
+                </div>
+                <div class="form-check mb-3">
+                    {{ upload_form.activate_immediately }}
+                    <label class="form-check-label small" for="{{ upload_form.activate_immediately.id_for_label }}">
+                        {{ upload_form.activate_immediately.label }}
+                    </label>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-primary" id="btnPreviewCsv">
+                        <i class="bi bi-eye me-1"></i>Preview Data Sebelum Simpan
+                    </button>
+                    <button type="submit" class="btn btn-primary">
+                        <i class="bi bi-cloud-arrow-up me-1"></i>Upload &amp; Simpan Dataset
+                    </button>
+                </div>
+            </form>
+
+            <!-- Preview Container -->
+            <div id="previewBox" class="mt-4 d-none">
+                <div class="border-top pt-3">
+                    <h3 class="h6 fw-bold mb-2 text-primary">Hasil Validasi &amp; Preview Dataset</h3>
+                    <div id="previewStats" class="row g-2 mb-3"></div>
+                    <div class="table-responsive" style="max-height: 260px;">
+                        <table class="table table-modern table-sm small mb-0" id="previewTable"></table>
+                    </div>
+                </div>
+            </div>
+            <div id="previewError" class="alert alert-danger mt-3 d-none"></div>
+        </div>
+    </div>
+
+    <!-- Import CSV from Server -->
+    <div class="col-lg-5">
+        <div class="card-modern p-4 h-100">
+            <h2 class="h6 fw-bold mb-1">Impor Dataset Tersedia di Server</h2>
+            <p class="text-muted small mb-3">
+                Letakkan file <code>.csv</code> pada direktori <code>media/datasets/import/</code> di server apabila ingin mengimpor dataset secara lokal tanpa upload ulang.
+            </p>
+            {% if importable_files %}
+                <div class="list-group list-group-flush">
+                    {% for f in importable_files %}
+                    <div class="list-group-item px-0 d-flex justify-content-between align-items-center">
+                        <div>
+                            <div class="fw-semibold small">{{ f.filename }}</div>
+                            <small class="text-muted">{{ f.size_display }}</small>
+                        </div>
+                        <form method="post" action="{% url 'datasets:import' %}">
+                            {% csrf_token %}
+                            <input type="hidden" name="filename" value="{{ f.filename }}">
+                            <button type="submit" class="btn btn-sm btn-outline-primary">
+                                <i class="bi bi-box-arrow-in-down me-1"></i>Impor
+                            </button>
+                        </form>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="p-3 rounded bg-light text-muted small border">
+                    <i class="bi bi-folder2-open me-1"></i>Belum ada file CSV di direktori impor server.
+                </div>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- Daftar Dataset -->
+<div class="card-modern p-4 mb-4">
+    <h2 class="h6 fw-bold mb-3">Daftar Dataset Tersimpan</h2>
+    {% if datasets %}
+    <div class="table-responsive">
+        <table class="table table-modern table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Nama Dataset</th>
+                    <th>File Asli</th>
+                    <th>Dimensi</th>
+                    <th>Status</th>
+                    <th>Kualitas</th>
+                    <th>Diunggah</th>
+                    <th class="text-end">Aksi</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ds in datasets %}
+                <tr>
+                    <td>
+                        <div class="fw-bold">{{ ds.name }}</div>
+                        {% if ds.is_active %}
+                            <span class="badge bg-primary">Aktif di Dashboard</span>
+                        {% endif %}
+                    </td>
+                    <td class="small">{{ ds.original_filename }} <span class="text-muted">({{ ds.file_size_display }})</span></td>
+                    <td class="small">
+                        {% if ds.is_cleaned %}
+                            {{ ds.metadata.cleaned_rows }} &times; {{ ds.metadata.cleaned_cols }}
+                        {% else %}
+                            {{ ds.metadata.raw_rows }} &times; {{ ds.metadata.raw_cols }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if ds.is_cleaned %}
+                            <span class="badge bg-success">Cleaned</span>
+                        {% else %}
+                            <span class="badge bg-warning text-dark">Belum Dicleaning</span>
+                        {% endif %}
+                    </td>
+                    <td class="small fw-semibold">{{ ds.metadata.quality_score }}%</td>
+                    <td class="small text-muted">{{ ds.created_at|date:"d M Y H:i" }}</td>
+                    <td class="text-end">
+                        <div class="d-inline-flex flex-wrap gap-1 justify-content-end">
+                            {% if not ds.is_active %}
+                            <form method="post" action="{% url 'datasets:activate' ds.pk %}">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-primary" title="Aktifkan Dataset">Aktifkan</button>
+                            </form>
+                            {% endif %}
+                            <a href="{% url 'datasets:cleaning' ds.pk %}" class="btn btn-sm btn-primary">Cleaning</a>
+                            <a href="{% url 'datasets:structure' ds.pk %}" class="btn btn-sm btn-outline-secondary">Struktur</a>
+                            <a href="{% url 'datasets:config' ds.pk %}" class="btn btn-sm btn-outline-dark">Konfigurasi</a>
+                            <a href="{% url 'datasets:replace' ds.pk %}" class="btn btn-sm btn-outline-warning">Ganti</a>
+                            <form method="post" action="{% url 'datasets:delete' ds.pk %}" onsubmit="return confirm('Hapus dataset {{ ds.name }} secara permanen?');">
+                                {% csrf_token %}
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Hapus</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+        <p class="text-muted small mb-0">Belum ada dataset yang diunggah. Silakan unggah file CSV pertama Anda melalui formulir di atas.</p>
+    {% endif %}
+</div>
+
+<!-- Riwayat Upload -->
+<div class="card-modern p-4">
+    <h2 class="h6 fw-bold mb-3">Riwayat Upload &amp; Pengolahan Dataset</h2>
+    {% if history_entries %}
+    <div class="table-responsive">
+        <table class="table table-modern table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Waktu</th>
+                    <th>Aksi</th>
+                    <th>Nama Dataset</th>
+                    <th>Admin</th>
+                    <th>Detail</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for h in history_entries %}
+                <tr>
+                    <td class="small text-muted">{{ h.created_at|date:"d M Y H:i" }}</td>
+                    <td><span class="badge bg-light text-dark border">{{ h.get_action_display }}</span></td>
+                    <td class="fw-semibold small">{{ h.dataset_name }}</td>
+                    <td class="small">{{ h.performed_by.username|default:"-" }}</td>
+                    <td class="small text-muted">
+                        {% if h.details.rows %}{{ h.details.rows }} baris, {{ h.details.cols }} kolom{% endif %}
+                        {% if h.details.after_rows %}Baris: {{ h.details.before_rows }} &rarr; {{ h.details.after_rows }}, Missing: {{ h.details.before_missing }} &rarr; {{ h.details.after_missing }}{% endif %}
+                        {% if h.details.new_filename %}File baru: {{ h.details.new_filename }}{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+        <p class="text-muted small mb-0">Belum ada catatan riwayat.</p>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.getElementById('btnPreviewCsv')?.addEventListener('click', async function() {
+    const fileInput = document.querySelector('#uploadForm input[type="file"]');
+    const errBox = document.getElementById('previewError');
+    const previewBox = document.getElementById('previewBox');
+    errBox.classList.add('d-none');
+
+    if (!fileInput.files || !fileInput.files.length) {
+        errBox.textContent = 'Pilih file CSV terlebih dahulu untuk melakukan preview.';
+        errBox.classList.remove('d-none');
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append('csv_file', fileInput.files[0]);
+    const csrfToken = document.querySelector('#uploadForm input[name="csrfmiddlewaretoken"]').value;
+
+    try {
+        const resp = await fetch('{% url "datasets:preview_upload" %}', {
+            method: 'POST',
+            headers: {'X-CSRFToken': csrfToken},
+            body: formData,
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.ok) {
+            errBox.textContent = data.error || 'Gagal memvalidasi CSV.';
+            errBox.classList.remove('d-none');
+            previewBox.classList.add('d-none');
+            return;
+        }
+
+        document.getElementById('previewStats').innerHTML = `
+            <div class="col-6 col-md-3"><div class="p-2 bg-light rounded border small"><strong>Baris &times; Kolom</strong><div>${data.rows} &times; ${data.cols}</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 bg-light rounded border small"><strong>Duplikat</strong><div>${data.duplicate_count} baris</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 bg-light rounded border small"><strong>Missing Total</strong><div>${data.missing_total} sel</div></div></div>
+            <div class="col-6 col-md-3"><div class="p-2 bg-light rounded border small"><strong>Skor Kualitas</strong><div>${data.quality_score}%</div></div></div>
+        `;
+
+        const cols = data.columns_info.map(c => c.name);
+        let thead = '<thead><tr>' + cols.map(c => `<th>${c}</th>`).join('') + '</tr></thead>';
+        let tbody = '<tbody>' + data.preview_rows.map(row =>
+            '<tr>' + cols.map(c => `<td>${row[c] === null ? '<span class="text-danger fst-italic">null</span>' : String(row[c])}</td>`).join('') + '</tr>'
+        ).join('') + '</tbody>';
+        document.getElementById('previewTable').innerHTML = thead + tbody;
+        previewBox.classList.remove('d-none');
+    } catch (e) {
+        errBox.textContent = 'Terjadi kesalahan saat membaca preview CSV.';
+        errBox.classList.remove('d-none');
+    }
+});
+</script>
+{% endblock %}

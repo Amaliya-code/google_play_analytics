@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not has_active_dataset %}
+    {% include "partials/empty_state.html" %}
+{% else %}
+    {% include "partials/filter_bar.html" %}
+    {% include "partials/kpi_cards.html" %}
+
+    <div class="row g-4 mb-4">
+        {% for chart in charts %}
+        <div class="col-12 col-xl-6">
+            <div class="card-modern p-3 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                    <span class="badge bg-primary bg-opacity-10 text-primary">{{ chart.type }}</span>
+                </div>
+                <p class="small text-muted mb-2">{{ chart.subtitle }}</p>
+                <div>{{ chart.html|safe }}</div>
+            </div>
+        </div>
+        {% empty %}
+        <div class="col-12">
+            <div class="card-modern p-4 text-center text-muted">
+                Tidak ada visualisasi yang dapat dirender untuk data terfilter saat ini.
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+
+    {% if skipped_charts %}
+    <div class="card-modern p-3">
+        <h3 class="h6 fw-bold mb-2">Catatan Kesesuaian Grafik dengan Karakteristik Dataset</h3>
+        <ul class="small text-muted mb-0">
+            {% for s in skipped_charts %}
+                <li><strong>{{ s.type }}:</strong> {{ s.reason }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

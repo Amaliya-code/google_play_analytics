@@ -1,0 +1,19 @@
+<div class="empty-state-box">
+    <div class="empty-state-icon">
+        <i class="bi bi-database-exclamation"></i>
+    </div>
+    <h2 class="h4 fw-bold text-dark mb-2">Belum Ada Dataset</h2>
+    <p class="text-muted mb-4">
+        Dashboard belum memiliki data untuk dianalisis. Silakan hubungi administrator untuk mengunggah dataset.
+    </p>
+    {% if is_admin %}
+        <a href="{% url 'datasets:management' %}" class="btn btn-primary px-4">
+            <i class="bi bi-cloud-upload me-2"></i>Unggah Dataset CSV Sekarang
+        </a>
+    {% else %}
+        <div class="d-inline-flex align-items-center gap-2 text-secondary small bg-light px-3 py-2 rounded-pill border">
+            <i class="bi bi-info-circle text-primary"></i>
+            <span>Menunggu Administrator mengunggah dan mengaktifkan dataset CSV.</span>
+        </div>
+    {% endif %}
+</div>

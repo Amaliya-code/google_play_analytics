@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div>
+        <h2 class="h5 fw-bold mb-0">Struktur Dataset: {{ dataset.name }}</h2>
+        <small class="text-muted">{{ profile.rows }} baris &times; {{ profile.cols }} kolom | Kualitas {{ profile.quality_score }}%</small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'datasets:cleaning' dataset.pk %}" class="btn btn-primary btn-sm">Data Cleaning</a>
+        <a href="{% url 'datasets:management' %}" class="btn btn-outline-secondary btn-sm">Kembali</a>
+    </div>
+</div>
+
+<div class="card-modern p-4 mb-4">
+    <h3 class="h6 fw-bold mb-3">Skema &amp; Tipe Data Setiap Kolom</h3>
+    <div class="table-responsive">
+        <table class="table table-modern table-sm align-middle mb-0">
+            <thead>
+                <tr>
+                    <th>Kolom</th>
+                    <th>Tipe Pandas</th>
+                    <th>Peran Terdeteksi</th>
+                    <th>Missing</th>
+                    <th>Unik</th>
+                    <th>Contoh Nilai</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for c in profile.columns_info %}
+                <tr>
+                    <td class="fw-semibold">{{ c.name }}</td>
+                    <td><code>{{ c.dtype }}</code></td>
+                    <td><span class="badge bg-light text-dark border">{{ c.role }}</span></td>
+                    <td>{{ c.missing_count }} ({{ c.missing_pct }}%)</td>
+                    <td>{{ c.unique_count }}</td>
+                    <td class="small text-muted">{{ c.sample_values|join:", " }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card-modern p-4">
+    <h3 class="h6 fw-bold mb-3">Sampel Data (20 Baris Pertama)</h3>
+    <div class="table-responsive">
+        <table class="table table-modern table-sm small mb-0">
+            <thead>
+                <tr>
+                    {% for c in profile.columns_info %}
+                        <th>{{ c.name }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in profile.preview_rows %}
+                <tr>
+                    {% for k, v in row.items %}
+                        <td>{% if v == None %}<span class="text-danger fst-italic">null</span>{% else %}{{ v }}{% endif %}</td>
+                    {% endfor %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

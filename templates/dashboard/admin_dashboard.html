@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="row g-3 mb-4">
+    <div class="col-md-4">
+        <div class="kpi-card">
+            <div class="small fw-semibold text-muted text-uppercase">Total Dataset Tersimpan</div>
+            <div class="kpi-value my-1">{{ datasets_count }}</div>
+            <div class="small text-muted">{{ cleaned_count }} dataset telah dibersihkan via Pandas</div>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card">
+            <div class="small fw-semibold text-muted text-uppercase">Dataset Aktif</div>
+            {% if active_dataset_obj %}
+                <div class="h5 fw-bold text-primary my-1">{{ active_dataset_obj.name }}</div>
+                <div class="small text-muted">
+                    {{ active_dataset_obj.metadata.cleaned_rows|default:active_dataset_obj.metadata.raw_rows }} baris |
+                    Skor Kualitas: {{ active_dataset_obj.metadata.quality_score }}%
+                </div>
+            {% else %}
+                <div class="h5 fw-bold text-secondary my-1">Belum Ada</div>
+                <div class="small text-muted">Unggah CSV untuk mengaktifkan dashboard</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="kpi-card d-flex flex-column justify-content-between">
+            <div class="small fw-semibold text-muted text-uppercase">Aksi Cepat Admin</div>
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                <a href="{% url 'datasets:management' %}" class="btn btn-primary btn-sm">
+                    <i class="bi bi-cloud-upload me-1"></i>Upload CSV
+                </a>
+                <a href="{% url 'datasets:cleaning_active' %}" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-stars me-1"></i>Data Cleaning
+                </a>
+                <a href="{% url 'reports:export_page' %}" class="btn btn-outline-dark btn-sm">
+                    <i class="bi bi-file-earmark-pdf me-1"></i>Export
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card-modern p-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="h6 fw-bold mb-0">Riwayat Aktivitas Dataset Terbaru</h2>
+        <a href="{% url 'datasets:management' %}" class="btn btn-sm btn-outline-primary">Kelola Semua Dataset</a>
+    </div>
+    {% if recent_history %}
+        <div class="table-responsive">
+            <table class="table table-modern table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Waktu</th>
+                        <th>Aksi</th>
+                        <th>Dataset</th>
+                        <th>Admin</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for h in recent_history %}
+                    <tr>
+                        <td class="small text-muted">{{ h.created_at|date:"d M Y H:i" }}</td>
+                        <td><span class="badge bg-light text-dark border">{{ h.get_action_display }}</span></td>
+                        <td class="fw-semibold">{{ h.dataset_name }}</td>
+                        <td class="small">{{ h.performed_by.username|default:"System" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="text-muted small mb-0">Belum ada riwayat upload atau pembersihan data.</p>
+    {% endif %}
+</div>
+{% endblock %}

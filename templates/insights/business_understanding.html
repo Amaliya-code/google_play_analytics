@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not has_active_dataset %}
+    {% include "partials/empty_state.html" %}
+{% else %}
+    <div class="row g-4">
+        <div class="col-lg-5">
+            <div class="card-modern p-4 h-100">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h2 class="h6 fw-bold mb-0">CRISP-DM Tahap 1: Business Understanding</h2>
+                    <span class="badge bg-primary bg-opacity-10 text-primary">{{ dataset.name }}</span>
+                </div>
+
+                {% if is_admin %}
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="form_action" value="save_bu">
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">1. Latar Belakang Analisis</label>
+                        <textarea name="background" rows="3" class="form-control form-control-sm" required>{{ bu.background }}</textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">2. Tujuan Bisnis</label>
+                        <textarea name="business_objective" rows="2" class="form-control form-control-sm" required>{{ bu.business_objective }}</textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">3. Permasalahan Bisnis</label>
+                        <textarea name="business_problem" rows="2" class="form-control form-control-sm" required>{{ bu.business_problem }}</textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">4. Indikator Keberhasilan Analisis</label>
+                        <textarea name="success_indicators" rows="3" class="form-control form-control-sm" required>{{ bu.success_indicators }}</textarea>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm w-100">
+                        <i class="bi bi-save me-1"></i>Simpan Konfigurasi Business Understanding
+                    </button>
+                </form>
+                {% else %}
+                <div class="mb-3">
+                    <div class="small fw-bold text-primary">1. Latar Belakang Analisis</div>
+                    <p class="small text-muted mb-0">{{ bu.background }}</p>
+                </div>
+                <div class="mb-3">
+                    <div class="small fw-bold text-primary">2. Tujuan Bisnis</div>
+                    <p class="small text-muted mb-0">{{ bu.business_objective }}</p>
+                </div>
+                <div class="mb-3">
+                    <div class="small fw-bold text-primary">3. Permasalahan Bisnis</div>
+                    <p class="small text-muted mb-0">{{ bu.business_problem }}</p>
+                </div>
+                <div>
+                    <div class="small fw-bold text-primary">4. Indikator Keberhasilan Analisis</div>
+                    <p class="small text-muted mb-0">{{ bu.success_indicators }}</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="col-lg-7">
+            <div class="card-modern p-4 mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <div>
+                        <h2 class="h6 fw-bold mb-0">Pertanyaan Analitik &amp; Jawaban Berbasis Data</h2>
+                        <small class="text-muted">Setiap pertanyaan terhubung langsung ke kolom dataset aktual</small>
+                    </div>
+                    <span class="badge bg-light text-dark border">{{ evaluated_questions|length }} Pertanyaan</span>
+                </div>
+
+                {% for q in evaluated_questions %}
+                <div class="p-3 rounded border mb-3 bg-light">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
+                        <div class="fw-bold text-dark">P{{ q.order }}. {{ q.question_text }}</div>
+                        <div class="d-flex align-items-center gap-1">
+                            <span class="badge bg-primary bg-opacity-10 text-primary">{{ q.analysis_type }}</span>
+                            {% if is_admin %}
+                            <form method="post" class="d-inline">
+                                {% csrf_token %}
+                                <input type="hidden" name="form_action" value="delete_question">
+                                <input type="hidden" name="question_id" value="{{ q.id }}">
+                                <button type="submit" class="btn btn-sm btn-outline-danger py-0 px-1" title="Hapus pertanyaan">
+                                    <i class="bi bi-trash"></i>
+                                </button>
+                            </form>
+                            {% endif %}
+                        </div>
+                    </div>
+                    <div class="small text-secondary mb-2">
+                        Kolom terkait:
+                        {% for col in q.target_columns %}
+                            <code>{{ col }}</code>{% if not forloop.last %}, {% endif %}
+                        {% endfor %}
+                    </div>
+                    <div class="small mb-1"><strong>Hasil Analisis:</strong> {{ q.answer_summary }}</div>
+                    <div class="small text-muted mb-1"><strong>Insight:</strong> {{ q.insight_text }}</div>
+                    <div class="small text-primary"><strong>Rekomendasi:</strong> {{ q.recommendation_text }}</div>
+                </div>
+                {% endfor %}
+
+                {% if is_admin and evaluated_questions|length < 5 %}
+                <hr>
+                <h3 class="h6 fw-bold mb-2">Tambah Pertanyaan Analitik (Maksimal 5)</h3>
+                <form method="post" class="row g-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="form_action" value="add_question">
+                    <div class="col-12">
+                        <input type="text" name="question_text" class="form-control form-control-sm" required placeholder="Contoh: Bagaimana perbandingan nilai antar kategori?">
+                    </div>
+                    <div class="col-md-5">
+                        <select name="analysis_type" class="form-select form-select-sm">
+                            {% for val, label in analysis_type_choices %}
+                                <option value="{{ val }}">{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div class="col-md-7">
+                        <select name="target_columns" class="form-select form-select-sm" multiple size="3" required>
+                            {% for col in all_columns %}
+                                <option value="{{ col }}">{{ col }}</option>
+                            {% endfor %}
+                        </select>
+                        <small class="text-muted" style="font-size:0.72rem;">Tahan Ctrl untuk memilih lebih dari satu kolom</small>
+                    </div>
+                    <div class="col-12">
+                        <button type="submit" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-plus-circle me-1"></i>Tambah Pertanyaan
+                        </button>
+                    </div>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endif %}
+{% endblock %}

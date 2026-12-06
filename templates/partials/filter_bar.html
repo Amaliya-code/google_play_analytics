@@ -1,0 +1,78 @@
+{% if filter_options.has_date or filter_options.has_category or filter_options.has_region or filter_options.extra_filters %}
+<div class="card-modern p-3 mb-4">
+    <form method="get" class="row g-2 align-items-end">
+        {% if filter_options.has_date %}
+        <div class="col-md-2 col-sm-6">
+            <label class="form-label small fw-semibold text-muted mb-1">Tanggal Mulai ({{ filter_options.date_column }})</label>
+            <input type="date" name="start_date" class="form-control form-control-sm"
+                   value="{{ active_filters.start_date }}"
+                   min="{{ filter_options.min_date }}" max="{{ filter_options.max_date }}">
+        </div>
+        <div class="col-md-2 col-sm-6">
+            <label class="form-label small fw-semibold text-muted mb-1">Tanggal Akhir</label>
+            <input type="date" name="end_date" class="form-control form-control-sm"
+                   value="{{ active_filters.end_date }}"
+                   min="{{ filter_options.min_date }}" max="{{ filter_options.max_date }}">
+        </div>
+        {% endif %}
+
+        {% if filter_options.has_category %}
+        <div class="col-md-2 col-sm-6">
+            <label class="form-label small fw-semibold text-muted mb-1">{{ filter_options.category_column }}</label>
+            <select name="category" class="form-select form-select-sm">
+                <option value="">Semua</option>
+                {% for cat in filter_options.categories %}
+                    <option value="{{ cat }}" {% if active_filters.category == cat %}selected{% endif %}>{{ cat }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        {% if filter_options.has_region %}
+        <div class="col-md-2 col-sm-6">
+            <label class="form-label small fw-semibold text-muted mb-1">{{ filter_options.region_column }}</label>
+            <select name="region" class="form-select form-select-sm">
+                <option value="">Semua</option>
+                {% for reg in filter_options.regions %}
+                    <option value="{{ reg }}" {% if active_filters.region == reg %}selected{% endif %}>{{ reg }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+
+        {% for ef in filter_options.extra_filters %}
+        <div class="col-md-2 col-sm-6">
+            <label class="form-label small fw-semibold text-muted mb-1">{{ ef.column }}</label>
+            <select name="{{ ef.param }}" class="form-select form-select-sm">
+                <option value="">Semua</option>
+                {% for val in ef.values %}
+                    <option value="{{ val }}" {% if active_filters.extras|default_if_none:'' %}
+                        {% for ek, ev in active_filters.extras.items %}{% if ek == ef.column and ev == val %}selected{% endif %}{% endfor %}
+                    {% endif %}>{{ val }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endfor %}
+
+        <div class="col-md-auto d-flex gap-2 ms-auto">
+            <button type="submit" class="btn btn-primary btn-sm px-3">
+                <i class="bi bi-funnel me-1"></i>Terapkan Filter
+            </button>
+            <a href="{{ request.path }}" class="btn btn-outline-secondary btn-sm px-3">
+                <i class="bi bi-arrow-counterclockwise me-1"></i>Reset Filter
+            </a>
+        </div>
+    </form>
+
+    <div class="mt-2 pt-2 border-top d-flex justify-content-between align-items-center flex-wrap gap-2 small text-muted">
+        <div>
+            Menampilkan <strong>{{ filtered_row_count|default:0 }}</strong> dari <strong>{{ total_row_count|default:0 }}</strong> record
+            {% if active_filters.is_filtered %}
+                <span class="badge bg-primary bg-opacity-10 text-primary ms-2">
+                    Filter aktif: {{ active_filters.summary_parts|join:", " }}
+                </span>
+            {% endif %}
+        </div>
+    </div>
+</div>
+{% endif %}

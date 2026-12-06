@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% block content %}
+{% if not has_active_dataset %}
+    {% include "partials/empty_state.html" %}
+{% else %}
+    {% include "partials/filter_bar.html" %}
+
+    <!-- 1. Ringkasan Kualitas & Informasi Dataset -->
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="kpi-card">
+                <div class="small text-muted text-uppercase fw-semibold">Dimensi Data</div>
+                <div class="kpi-value">{{ eda.dataset_info.rows }} &times; {{ eda.dataset_info.cols }}</div>
+                <div class="small text-muted">Baris &times; Kolom ({{ eda.dataset_info.source_mode }})</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card">
+                <div class="small text-muted text-uppercase fw-semibold">Skor Kualitas Data</div>
+                <div class="kpi-value">{{ eda.dataset_info.quality_score }}%</div>
+                <div class="small text-muted">Kelengkapan {{ eda.dataset_info.completeness_pct }}% | Keunikan {{ eda.dataset_info.uniqueness_pct }}%</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card">
+                <div class="small text-muted text-uppercase fw-semibold">Missing Values</div>
+                <div class="kpi-value">{{ eda.dataset_info.missing_total }}</div>
+                <div class="small text-muted">Total sel kosong terdeteksi</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="kpi-card">
+                <div class="small text-muted text-uppercase fw-semibold">Baris Duplikat</div>
+                <div class="kpi-value">{{ eda.dataset_info.duplicate_count }}</div>
+                <div class="small text-muted">Memori data: {{ eda.dataset_info.memory_kb }} KB</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. Profil Kolom -->
+    <div class="card-modern p-4 mb-4">
+        <h2 class="h6 fw-bold mb-3">Profil Struktur Kolom, Tipe Data &amp; Missing Values</h2>
+        <div class="table-responsive">
+            <table class="table table-modern table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Nama Kolom</th>
+                        <th>Tipe Data</th>
+                        <th>Non-Null</th>
+                        <th>Missing Count</th>
+                        <th>Missing (%)</th>
+                        <th>Nilai Unik</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for col in eda.column_details %}
+                    <tr>
+                        <td class="fw-semibold">{{ col.name }}</td>
+                        <td><code>{{ col.dtype }}</code></td>
+                        <td>{{ col.non_null }}</td>
+                        <td>{{ col.missing_count }}</td>
+                        <td>
+                            <span class="badge {% if col.missing_pct > 20 %}bg-danger{% elif col.missing_pct > 0 %}bg-warning text-dark{% else %}bg-success{% endif %}">
+                                {{ col.missing_pct }}%
+                            </span>
+                        </td>
+                        <td>{{ col.unique_count }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- 3. Statistik Deskriptif -->
+    <div class="card-modern p-4 mb-4">
+        <h2 class="h6 fw-bold mb-3">Statistik Deskriptif Variabel Numerik</h2>
+        {% if eda.descriptive_stats %}
+        <div class="table-responsive">
+            <table class="table table-modern table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Kolom</th>
+                        <th>Count</th>
+                        <th>Mean</th>
+                        <th>Std</th>
+                        <th>Min</th>
+                        <th>Q25</th>
+                        <th>Median (50%)</th>
+                        <th>Q75</th>
+                        <th>Max</th>
+                        <th>Skewness</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for st in eda.descriptive_stats %}
+                    <tr>
+                        <td class="fw-semibold">{{ st.column }}</td>
+                        <td>{{ st.count }}</td>
+                        <td>{{ st.mean }}</td>
+                        <td>{{ st.std }}</td>
+                        <td>{{ st.min }}</td>
+                        <td>{{ st.q25 }}</td>
+                        <td>{{ st.median }}</td>
+                        <td>{{ st.q75 }}</td>
+                        <td>{{ st.max }}</td>
+                        <td>{{ st.skew }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="text-muted small mb-0">Dataset tidak memiliki kolom numerik untuk statistik deskriptif.</p>
+        {% endif %}
+    </div>
+
+    <!-- 4. Deteksi Outlier -->
+    <div class="card-modern p-4 mb-4">
+        <h2 class="h6 fw-bold mb-3">Deteksi Outlier (Metode Interquartile Range / IQR)</h2>
+        {% if eda.outlier_summary %}
+        <div class="table-responsive">
+            <table class="table table-modern table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Kolom</th>
+                        <th>Q1</th>
+                        <th>Q3</th>
+                        <th>IQR</th>
+                        <th>Batas Bawah</th>
+                        <th>Batas Atas</th>
+                        <th>Jumlah Outlier</th>
+                        <th>Persentase Outlier</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for o in eda.outlier_summary %}
+                    <tr>
+                        <td class="fw-semibold">{{ o.column }}</td>
+                        <td>{{ o.q1 }}</td>
+                        <td>{{ o.q3 }}</td>
+                        <td>{{ o.iqr }}</td>
+                        <td>{{ o.lower_bound }}</td>
+                        <td>{{ o.upper_bound }}</td>
+                        <td>{{ o.outlier_count }}</td>
+                        <td>
+                            <span class="badge {% if o.outlier_pct > 10 %}bg-warning text-dark{% else %}bg-light text-dark border{% endif %}">
+                                {{ o.outlier_pct }}%
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+            <p class="text-muted small mb-0">Tidak ada kolom numerik untuk evaluasi outlier.</p>
+        {% endif %}
+    </div>
+
+    <!-- 5. Distribusi Numerik & Matriks Korelasi -->
+    {% if eda.dist_charts %}
+    <div class="row g-3 mb-4">
+        {% for dc in eda.dist_charts %}
+        <div class="col-md-4">
+            <div class="card-modern p-3 h-100">
+                {{ dc.html|safe }}
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+
+    {% if eda.corr_heatmap_html %}
+    <div class="card-modern p-4">
+        <h2 class="h6 fw-bold mb-3">Matriks Korelasi Antar Variabel Numerik</h2>
+        <div>{{ eda.corr_heatmap_html|safe }}</div>
+    </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

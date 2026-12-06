@@ -1,0 +1,17 @@
+<div class="row g-3 mb-4">
+    {% for kpi in kpis %}
+    <div class="col-12 col-sm-6 col-xl">
+        <div class="kpi-card">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+                <span class="small fw-semibold text-muted text-uppercase" style="letter-spacing: 0.03em;">{{ kpi.title }}</span>
+                <span class="kpi-icon"><i class="bi {{ kpi.icon }}"></i></span>
+            </div>
+            <div class="kpi-value mb-1">{{ kpi.value }}</div>
+            <div class="small text-muted mb-2">{{ kpi.description }}</div>
+            <div class="small pt-2 border-top {% if kpi.trend_positive == True %}text-success{% elif kpi.trend_positive == False %}text-danger{% else %}text-secondary{% endif %}">
+                {{ kpi.comparison }}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>

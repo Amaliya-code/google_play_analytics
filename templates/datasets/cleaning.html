@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+    <div>
+        <h2 class="h5 fw-bold mb-0">{{ dataset.name }}</h2>
+        <small class="text-muted">File sumber: {{ dataset.original_filename }} (data asli tetap tersimpan terpisah)</small>
+    </div>
+    <div class="d-flex gap-2">
+        <a href="{% url 'datasets:structure' dataset.pk %}" class="btn btn-outline-secondary btn-sm">Struktur Dataset</a>
+        <a href="{% url 'datasets:config' dataset.pk %}" class="btn btn-outline-dark btn-sm">Konfigurasi Analisis</a>
+        <a href="{% url 'dashboard:overview' %}" class="btn btn-outline-primary btn-sm">Lihat Dashboard</a>
+    </div>
+</div>
+
+<!-- Ringkasan Sebelum & Sesudah Cleaning -->
+<div class="row g-3 mb-4">
+    <div class="col-md-6">
+        <div class="card-modern p-3 h-100">
+            <div class="badge bg-secondary mb-2">Sebelum Cleaning (Dataset Asli)</div>
+            <div class="row g-2 small">
+                <div class="col-6"><strong>Baris &times; Kolom:</strong> {{ raw_profile.rows }} &times; {{ raw_profile.cols }}</div>
+                <div class="col-6"><strong>Duplikat:</strong> {{ raw_profile.duplicate_count }}</div>
+                <div class="col-6"><strong>Missing Values:</strong> {{ raw_profile.missing_total }}</div>
+                <div class="col-6"><strong>Skor Kualitas:</strong> {{ raw_profile.quality_score }}%</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card-modern p-3 h-100">
+            {% if dataset.is_cleaned %}
+                <div class="badge bg-success mb-2">Sesudah Cleaning (Cleaned CSV)</div>
+                <div class="row g-2 small">
+                    <div class="col-6"><strong>Baris &times; Kolom:</strong> {{ working_profile.rows }} &times; {{ working_profile.cols }}</div>
+                    <div class="col-6"><strong>Duplikat:</strong> {{ working_profile.duplicate_count }}</div>
+                    <div class="col-6"><strong>Missing Values:</strong> {{ working_profile.missing_total }}</div>
+                    <div class="col-6"><strong>Skor Kualitas:</strong> {{ working_profile.quality_score }}%</div>
+                </div>
+            {% else %}
+                <div class="badge bg-warning text-dark mb-2">Belum Dijalankan Cleaning</div>
+                <p class="small text-muted mb-0">Jalankan proses cleaning di bawah ini untuk membuat versi dataset bersih tanpa mengubah file asli.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <!-- Form Opsi Cleaning Pandas -->
+    <div class="col-lg-5">
+        <div class="card-modern p-4 h-100">
+            <h3 class="h6 fw-bold mb-3">Konfigurasi Data Cleaning (Pandas)</h3>
+            <form method="post">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ form.duplicate_strategy.label }}</label>
+                    {{ form.duplicate_strategy }}
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ form.missing_numeric_strategy.label }}</label>
+                    {{ form.missing_numeric_strategy }}
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ form.missing_categorical_strategy.label }}</label>
+                    {{ form.missing_categorical_strategy }}
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">{{ form.outlier_strategy.label }}</label>
+                    {{ form.outlier_strategy }}
+                </div>
+                <div class="form-check mb-2">
+                    {{ form.convert_types }}
+                    <label class="form-check-label small" for="{{ form.convert_types.id_for_label }}">{{ form.convert_types.label }}</label>
+                </div>
+                <div class="form-check mb-3">
+                    {{ form.trim_whitespace }}
+                    <label class="form-check-label small" for="{{ form.trim_whitespace.id_for_label }}">{{ form.trim_whitespace.label }}</label>
+                </div>
+                <button type="submit" class="btn btn-primary w-100">
+                    <i class="bi bi-stars me-1"></i>Jalankan Data Cleaning Pandas
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Log Tindakan Cleaning -->
+    <div class="col-lg-7">
+        <div class="card-modern p-4 h-100">
+            <h3 class="h6 fw-bold mb-3">Rincian Tindakan Cleaning yang Dilakukan</h3>
+            {% if latest_report %}
+                <div class="small text-muted mb-2">Terakhir dijalankan: {{ latest_report.created_at|date:"d M Y H:i" }}</div>
+                <ul class="list-group list-group-flush mb-3">
+                    {% for act in latest_report.actions_taken %}
+                    <li class="list-group-item px-0 small">
+                        <span class="badge bg-primary bg-opacity-10 text-primary me-1">{{ act.step }}</span>
+                        {{ act.detail }}
+                    </li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="small text-muted">Belum ada laporan cleaning untuk dataset ini. Klik tombol <strong>Jalankan Data Cleaning Pandas</strong> untuk memproses.</p>
+            {% endif %}
+
+            <h4 class="h6 fw-bold mt-3 mb-2">Preview Data Aktif (10 Baris Pertama)</h4>
+            <div class="table-responsive" style="max-height: 260px;">
+                <table class="table table-modern table-sm small mb-0">
+                    <thead>
+                        <tr>
+                            {% for col in working_profile.columns_info %}
+                                <th>{{ col.name }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in working_profile.preview_rows %}
+                        <tr>
+                            {% for k, v in row.items %}
+                                <td>{% if v == None %}<span class="text-danger fst-italic">null</span>{% else %}{{ v }}{% endif %}</td>
+                            {% endfor %}
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

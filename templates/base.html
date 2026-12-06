@@ -1,0 +1,169 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ page_title|default:"Analytics Dashboard" }} | CRISP-DM BI</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link href="{% static 'css/dashboard.css' %}" rel="stylesheet">
+    <script src="{% static 'js/plotly.min.js' %}"></script>
+</head>
+<body>
+<div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="appSidebar">
+        <div class="sidebar-brand d-flex align-items-center gap-2">
+            <span class="brand-badge"><i class="bi bi-bar-chart-steps"></i></span>
+            <div>
+                <div class="fw-bold text-white lh-sm">DataLens BI</div>
+                <small class="text-secondary" style="font-size: 0.72rem;">CRISP-DM Analytics</small>
+            </div>
+        </div>
+
+        <nav class="sidebar-nav flex-grow-1 overflow-auto pb-4">
+            <div class="sidebar-section-label">Analisis &amp; Visualisasi</div>
+            <ul class="nav flex-column">
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'overview' %}active{% endif %}" href="{% url 'dashboard:overview' %}">
+                        <i class="bi bi-speedometer2"></i> Dashboard Overview
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'business_understanding' %}active{% endif %}" href="{% url 'insights:business_understanding' %}">
+                        <i class="bi bi-briefcase"></i> Business Understanding
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'eda' %}active{% endif %}" href="{% url 'analytics:eda' %}">
+                        <i class="bi bi-search"></i> Exploratory Data Analysis
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'visualizations' %}active{% endif %}" href="{% url 'analytics:visualizations' %}">
+                        <i class="bi bi-graph-up"></i> Analitik &amp; Visualisasi
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'list' and request.resolver_match.app_name == 'insights' %}active{% endif %}" href="{% url 'insights:list' %}">
+                        <i class="bi bi-lightbulb"></i> Insight &amp; Rekomendasi
+                    </a>
+                </li>
+            </ul>
+
+            {% if is_admin %}
+            <div class="sidebar-section-label">Administrasi</div>
+            <ul class="nav flex-column">
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'admin_dashboard' %}active{% endif %}" href="{% url 'dashboard:admin_dashboard' %}">
+                        <i class="bi bi-shield-lock"></i> Admin Panel
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'management' %}active{% endif %}" href="{% url 'datasets:management' %}">
+                        <i class="bi bi-database-up"></i> Manajemen Dataset
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.url_name == 'cleaning' or request.resolver_match.url_name == 'cleaning_active' %}active{% endif %}" href="{% url 'datasets:cleaning_active' %}">
+                        <i class="bi bi-stars"></i> Data Cleaning (Pandas)
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'reports' %}active{% endif %}" href="{% url 'reports:export_page' %}">
+                        <i class="bi bi-file-earmark-arrow-down"></i> Export Laporan
+                    </a>
+                </li>
+            </ul>
+            {% endif %}
+        </nav>
+
+        <div class="p-3 border-top border-secondary border-opacity-25 small">
+            {% if is_admin %}
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="text-white fw-semibold">{{ request.user.username }}</div>
+                        <div class="text-secondary" style="font-size: 0.72rem;">Administrator</div>
+                    </div>
+                    <form method="post" action="{% url 'accounts:logout' %}">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-sm btn-outline-light" title="Logout Admin">
+                            <i class="bi bi-box-arrow-right"></i>
+                        </button>
+                    </form>
+                </div>
+            {% else %}
+                <div class="d-flex align-items-center justify-content-between">
+                    <div>
+                        <div class="text-white fw-semibold">Mode Viewer</div>
+                        <div class="text-secondary" style="font-size: 0.72rem;">Akses Baca &amp; Filter</div>
+                    </div>
+                    <a href="{% url 'accounts:login' %}" class="btn btn-sm btn-primary">
+                        <i class="bi bi-box-arrow-in-right me-1"></i>Login Admin
+                    </a>
+                </div>
+            {% endif %}
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <div class="main-wrapper">
+        <header class="top-navbar d-flex align-items-center justify-content-between gap-3 flex-wrap">
+            <div class="d-flex align-items-center gap-2">
+                <button class="btn btn-outline-secondary btn-sm d-lg-none" type="button" onclick="document.getElementById('appSidebar').classList.toggle('show')">
+                    <i class="bi bi-list"></i>
+                </button>
+                <div>
+                    <h1 class="h5 mb-0 fw-bold text-dark">{{ page_title|default:"Dashboard Analitik" }}</h1>
+                </div>
+            </div>
+
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                {% if has_active_dataset %}
+                    <span class="badge bg-light text-dark border px-3 py-2">
+                        <i class="bi bi-file-earmark-spreadsheet text-primary me-1"></i>
+                        Dataset Aktif: <strong>{{ active_dataset.name }}</strong>
+                        {% if active_dataset.is_cleaned %}
+                            <span class="badge bg-success ms-1">Cleaned</span>
+                        {% else %}
+                            <span class="badge bg-warning text-dark ms-1">Raw</span>
+                        {% endif %}
+                    </span>
+                {% else %}
+                    <span class="badge bg-light text-secondary border px-3 py-2">
+                        <i class="bi bi-inbox me-1"></i>Belum Ada Dataset Aktif
+                    </span>
+                {% endif %}
+
+                {% if is_admin %}
+                    <span class="badge badge-role-admin px-3 py-2">
+                        <i class="bi bi-person-badge me-1"></i>Admin
+                    </span>
+                {% else %}
+                    <span class="badge badge-role-viewer px-3 py-2">
+                        <i class="bi bi-eye me-1"></i>Viewer
+                    </span>
+                {% endif %}
+            </div>
+        </header>
+
+        <main class="content-area">
+            {% if messages %}
+                {% for message in messages %}
+                    <div class="alert alert-{{ message.tags|default:'info' }} alert-dismissible fade show shadow-sm" role="alert">
+                        {{ message }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Tutup"></button>
+                    </div>
+                {% endfor %}
+            {% endif %}
+
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>
