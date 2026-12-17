@@ -3,10 +3,13 @@ import tempfile
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
-from django.test import Client, TestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
-from datasets.models import CleaningReport, Dataset, UploadHistory
+import pandas as pd
+
+from analytics.services import _bar_aggregation_method, build_visualizations
+from datasets.models import AnalysisConfig, CleaningReport, Dataset, UploadHistory
 
 
 SAMPLE_CSV = (
@@ -262,3 +265,25 @@ class AnalyticsDashboardEndToEndTests(TestCase):
         self.assertEqual(resp_pdf.status_code, 200)
         self.assertEqual(resp_pdf['Content-Type'], 'application/pdf')
         self.assertTrue(resp_pdf.content.startswith(b'%PDF'))
+
+
+class BarChartAggregationTests(SimpleTestCase):
+    def test_rating_bar_chart_uses_average_instead_of_sum(self):
+        df = pd.DataFrame({
+            'Category': ['A', 'A', 'B', 'B'],
+            'Rating': [5.0, 4.0, 1.0, 3.0],
+        })
+        config = AnalysisConfig(primary_metric='Rating', category_column='Category')
+
+        grouped = df.groupby('Category')['Rating'].agg(_bar_aggregation_method('Rating'))
+        chart = next(
+            chart for chart in build_visualizations(df, config)['charts']
+            if chart['id'] == 'bar_chart'
+        )
+
+        self.assertEqual(grouped.to_dict(), {'A': 4.5, 'B': 2.0})
+        self.assertIn('Rata-rata Rating', chart['title'])
+        self.assertIn('Rata-rata Rating', chart['subtitle'])
+
+    def test_non_rating_bar_chart_keeps_sum_aggregation(self):
+        self.assertEqual(_bar_aggregation_method('Revenue'), 'sum')

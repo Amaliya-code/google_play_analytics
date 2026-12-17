@@ -41,6 +41,10 @@ def _numeric_analysis_columns(df: pd.DataFrame) -> list[str]:
     return cols
 
 
+def _bar_aggregation_method(metric_col: str) -> str:
+    return 'mean' if 'rating' in metric_col.casefold() else 'sum'
+
+
 def extract_filter_options(df: pd.DataFrame, config: AnalysisConfig | None) -> dict[str, Any]:
     """Build available dynamic filter choices strictly from columns existing in the dataset."""
     options: dict[str, Any] = {
@@ -419,16 +423,19 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
 
     if group_col:
         if metric_col:
+            aggregation_method = _bar_aggregation_method(metric_col)
+            bar_metric_label = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
             bar_df = (
                 df.groupby(group_col, dropna=False)[metric_col]
-                .sum()
+                .agg(aggregation_method)
                 .reset_index()
                 .sort_values(metric_col, ascending=False)
                 .head(12)
+                .rename(columns={metric_col: bar_metric_label})
             )
             bar_df[group_col] = bar_df[group_col].fillna('Tidak Diketahui').astype(str)
-            y_bar = metric_col
-            title = f'Perbandingan {metric_col} per {group_col} (Top {len(bar_df)})'
+            y_bar = bar_metric_label
+            title = f'Perbandingan {bar_metric_label} per {group_col} (Top {len(bar_df)})'
         else:
             bar_df = (
                 df[group_col].fillna('Tidak Diketahui').astype(str)
@@ -464,15 +471,17 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
     # Optional secondary region bar chart if both category and region exist
     if cat_col and reg_col and reg_col != group_col:
         if metric_col:
+            aggregation_method = _bar_aggregation_method(metric_col)
+            y_reg = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
             reg_df = (
                 df.groupby(reg_col, dropna=False)[metric_col]
-                .sum()
+                .agg(aggregation_method)
                 .reset_index()
                 .sort_values(metric_col, ascending=True)
                 .tail(12)
+                .rename(columns={metric_col: y_reg})
             )
             reg_df[reg_col] = reg_df[reg_col].fillna('Tidak Diketahui').astype(str)
-            y_reg = metric_col
         else:
             reg_df = (
                 df[reg_col].fillna('Tidak Diketahui').astype(str)

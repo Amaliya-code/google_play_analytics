@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from datasets.models import AnalysisConfig
-from .services import _numeric_analysis_columns
+from .services import _bar_aggregation_method, _numeric_analysis_columns
 
 
 def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[tuple[str, io.BytesIO]]:
@@ -63,8 +63,9 @@ def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[t
     # 2. Bar Chart if group_col exists
     if group_col:
         if metric_col:
-            bar_s = df.groupby(group_col)[metric_col].sum().sort_values(ascending=False).head(10)
-            y_label = metric_col
+            aggregation_method = _bar_aggregation_method(metric_col)
+            bar_s = df.groupby(group_col)[metric_col].agg(aggregation_method).sort_values(ascending=False).head(10)
+            y_label = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
         else:
             bar_s = df[group_col].fillna('Tidak Diketahui').astype(str).value_counts().head(10)
             y_label = 'Jumlah Record'
