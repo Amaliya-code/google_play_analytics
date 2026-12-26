@@ -34,6 +34,10 @@
                 </div>
                 <p class="small text-muted mb-2">{{ chart.subtitle }}</p>
                 <div>{{ chart.html|safe }}</div>
+                <div class="border-start border-3 border-primary bg-light rounded-end px-3 py-2 mt-2">
+                    <div class="small fw-semibold text-primary mb-1">Sorotan utama</div>
+                    <p class="small mb-0">{{ chart.takeaway }}</p>
+                </div>
             </div>
         </div>
         {% empty %}

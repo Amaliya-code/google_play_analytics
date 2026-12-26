@@ -1,5 +1,6 @@
 import io
 import tempfile
+from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
@@ -8,7 +9,12 @@ from django.urls import reverse
 
 import pandas as pd
 
-from analytics.services import _bar_aggregation_method, build_visualizations
+from analytics.services import (
+    _bar_aggregation_method,
+    _bar_colors,
+    _rating_y_axis_range,
+    build_visualizations,
+)
 from datasets.models import AnalysisConfig, CleaningReport, Dataset, UploadHistory
 
 
@@ -204,6 +210,7 @@ class AnalyticsDashboardEndToEndTests(TestCase):
         # Overview & Visualizations (all 6 chart types should render on SAMPLE_CSV)
         resp_viz = self.viewer_client.get(reverse('analytics:visualizations'))
         self.assertEqual(resp_viz.status_code, 200)
+        self.assertContains(resp_viz, 'Sorotan utama')
         for chart_label in ('Line Chart', 'Bar Chart', 'Histogram', 'Boxplot', 'Scatter Plot', 'Heatmap Korelasi'):
             self.assertContains(resp_viz, chart_label)
 
@@ -268,22 +275,90 @@ class AnalyticsDashboardEndToEndTests(TestCase):
 
 
 class BarChartAggregationTests(SimpleTestCase):
-    def test_rating_bar_chart_uses_average_instead_of_sum(self):
+    def test_rating_bar_chart_uses_average_per_category(self):
         df = pd.DataFrame({
             'Category': ['A', 'A', 'B', 'B'],
             'Rating': [5.0, 4.0, 1.0, 3.0],
         })
         config = AnalysisConfig(primary_metric='Rating', category_column='Category')
 
-        grouped = df.groupby('Category')['Rating'].agg(_bar_aggregation_method('Rating'))
+        with patch('analytics.services._apply_layout', return_value='') as apply_layout:
+            visualizations = build_visualizations(df, config)
+        chart = next(chart for chart in visualizations['charts'] if chart['id'] == 'bar_chart')
+        bar_figure = next(
+            call.args[0] for call in apply_layout.call_args_list
+            if call.args[0].data and call.args[0].data[0].type == 'bar'
+            and call.args[0].data[0].orientation != 'h'
+        )
+
+        self.assertEqual(list(bar_figure.data[0].x), ['A', 'B'])
+        self.assertEqual(list(bar_figure.data[0].y), [4.5, 2.0])
+        self.assertEqual(bar_figure.layout.yaxis.rangemode, 'tozero')
+        self.assertIn('Rata-rata Rating per Category', chart['title'])
+        self.assertEqual(bar_figure.data[0].texttemplate, '%{y:.3f}')
+
+    def test_rating_bar_chart_reports_small_gap_from_runner_up(self):
+        df = pd.DataFrame({
+            'Category': ['A', 'B', 'C'],
+            'Rating': [4.419, 4.4128, 4.3812],
+        })
+        config = AnalysisConfig(primary_metric='Rating', category_column='Category')
         chart = next(
             chart for chart in build_visualizations(df, config)['charts']
             if chart['id'] == 'bar_chart'
         )
 
-        self.assertEqual(grouped.to_dict(), {'A': 4.5, 'B': 2.0})
-        self.assertIn('Rata-rata Rating', chart['title'])
-        self.assertIn('Rata-rata Rating', chart['subtitle'])
+        self.assertIn('selisih dari posisi kedua (B) 0.0062', chart['takeaway'])
 
     def test_non_rating_bar_chart_keeps_sum_aggregation(self):
         self.assertEqual(_bar_aggregation_method('Revenue'), 'sum')
+
+    def test_bar_chart_highlights_highest_value(self):
+        df = pd.DataFrame({
+            'Category': ['A', 'B', 'C', 'B', 'B', 'A'],
+            'Revenue': [30, 80, 50, 40, 20, 10],
+        })
+        config = AnalysisConfig(primary_metric='Revenue', category_column='Category')
+        with patch('analytics.services._apply_layout', return_value='') as apply_layout:
+            visualizations = build_visualizations(df, config)
+
+        bar_figure = next(
+            call.args[0] for call in apply_layout.call_args_list
+            if call.args[0].data and call.args[0].data[0].type == 'bar'
+            and call.args[0].data[0].orientation != 'h'
+        )
+
+        self.assertEqual(
+            _bar_colors(pd.Series([30, 80, 50]), '#2563EB'),
+            ['#2563EB', '#D97706', '#2563EB'],
+        )
+        self.assertEqual(list(bar_figure.data[0].y), [140, 50, 40])
+        self.assertEqual(list(bar_figure.data[0].marker.color), ['#D97706', '#2563EB', '#2563EB'])
+        self.assertEqual(bar_figure.layout.yaxis.rangemode, 'tozero')
+        bar_chart = next(chart for chart in visualizations['charts'] if chart['id'] == 'bar_chart')
+        self.assertIn('B memiliki Total Revenue tertinggi', bar_chart['takeaway'])
+
+
+class RatingLineChartTests(SimpleTestCase):
+    def _build_rating_line_chart(self, ratings):
+        df = pd.DataFrame({
+            'Date': ['2026-01-01', '2026-01-02'],
+            'Rating': ratings,
+        })
+        config = AnalysisConfig(primary_metric='Rating', date_column='Date')
+        return next(
+            chart for chart in build_visualizations(df, config)['charts']
+            if chart['id'] == 'line_chart'
+        )
+
+    def test_rating_line_chart_uses_zero_to_five_without_outlier(self):
+        chart = self._build_rating_line_chart([4.0, 5.0])
+
+        self.assertEqual(_rating_y_axis_range('Rating', pd.Series([4.0, 5.0])), (0, 5))
+        self.assertIn('"range":[0,5]', chart['html'])
+
+    def test_rating_line_chart_uses_zero_to_twenty_with_outlier(self):
+        chart = self._build_rating_line_chart([4.0, 20.0])
+
+        self.assertEqual(_rating_y_axis_range('Rating', pd.Series([4.0, 20.0])), (0, 20))
+        self.assertIn('"range":[0,20]', chart['html'])
