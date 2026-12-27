@@ -45,6 +45,58 @@ def _bar_aggregation_method(metric_col: str) -> str:
     return 'mean' if 'rating' in metric_col.casefold() else 'sum'
 
 
+def _bar_colors(values: pd.Series, base_color: str) -> list[str]:
+    highest = values.max()
+    return ['#D97706' if value == highest else base_color for value in values]
+
+
+def _rating_y_axis_range(metric_col: str, values: pd.Series) -> tuple[int, int] | None:
+    if 'rating' not in metric_col.casefold():
+        return None
+    return (0, 20) if values.gt(5).any() else (0, 5)
+
+
+def _comparison_takeaway(groups: pd.Series, values: pd.Series, value_label: str) -> str:
+    values = values.dropna()
+    if values.empty:
+        return 'Tidak ada nilai yang dapat dibandingkan pada data terpilih.'
+    decimals = 4 if 'rating' in value_label.casefold() else 2
+    highest_idx = values.idxmax()
+    lowest_idx = values.idxmin()
+    highest = float(values.loc[highest_idx])
+    lowest = float(values.loc[lowest_idx])
+    if highest == lowest:
+        return f'Semua kelompok yang ditampilkan memiliki {value_label} yang sama, yaitu {format_number(highest)}.'
+    ranked_values = values.sort_values(ascending=False)
+    runner_up_idx = ranked_values.index[1]
+    runner_up = float(values.loc[runner_up_idx])
+    return (
+        f'Di antara kelompok yang ditampilkan, {groups.loc[highest_idx]} memiliki {value_label} tertinggi '
+        f'({format_number(highest, decimals)}); selisih dari posisi kedua ({groups.loc[runner_up_idx]}) '
+        f'{format_number(highest - runner_up, decimals)}. Nilai terendah ada pada {groups.loc[lowest_idx]} '
+        f'({format_number(lowest, decimals)}).'
+    )
+
+
+def _line_chart_takeaway(agg: pd.DataFrame, x_col: str, y_col: str, bucket_format: str) -> str:
+    values = agg[y_col].dropna()
+    if len(values) < 2:
+        return 'Belum cukup titik data untuk membandingkan perubahan dari waktu ke waktu.'
+    first = float(values.iloc[0])
+    last = float(values.iloc[-1])
+    direction = 'naik' if last > first else 'turun' if last < first else 'relatif stabil'
+    change_pct = f' ({(last - first) / abs(first) * 100:+.1f}%)' if first else ''
+    peak_idx = values.idxmax()
+    peak_period = pd.Timestamp(agg.loc[peak_idx, x_col]).strftime(bucket_format)
+    first_period = pd.Timestamp(agg.loc[values.index[0], x_col]).strftime(bucket_format)
+    last_period = pd.Timestamp(agg.loc[values.index[-1], x_col]).strftime(bucket_format)
+    return (
+        f'Tren {direction}: {format_number(first)} pada {first_period} menjadi '
+        f'{format_number(last)} pada {last_period}{change_pct}. '
+        f'Nilai tertinggi {format_number(float(values.loc[peak_idx]))} terjadi pada {peak_period}.'
+    )
+
+
 def extract_filter_options(df: pd.DataFrame, config: AnalysisConfig | None) -> dict[str, Any]:
     """Build available dynamic filter choices strictly from columns existing in the dataset."""
     options: dict[str, Any] = {
@@ -377,13 +429,17 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
                 bucket_label = date_col
 
             if metric_col:
-                agg = dt_df.groupby('_bucket', as_index=False)[metric_col].sum()
+                aggregation_method = _bar_aggregation_method(metric_col)
+                agg = dt_df.groupby('_bucket', as_index=False)[metric_col].agg(aggregation_method)
+                aggregation_label = 'Rata-rata' if aggregation_method == 'mean' else 'Total'
                 y_col = metric_col
-                title = f'Tren {metric_col} Berdasarkan {bucket_label}'
+                y_axis_label = f'{aggregation_label} {metric_col}'
             else:
                 agg = dt_df.groupby('_bucket', as_index=False).size().rename(columns={'size': 'Jumlah Record'})
                 y_col = 'Jumlah Record'
-                title = f'Tren Jumlah Record Berdasarkan {bucket_label}'
+                aggregation_label = 'jumlah record'
+                y_axis_label = 'Jumlah Record'
+            title = f'Tren {y_axis_label} Berdasarkan {bucket_label}'
 
             fig_line = px.line(
                 agg, x='_bucket', y=y_col, markers=True,
@@ -392,14 +448,23 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             fig_line.update_traces(
                 line={'width': 2.5},
                 marker={'size': 6},
-                hovertemplate=f'{date_col}: %{{x|%Y-%m-%d}}<br>{y_col}: %{{y:,.2f}}<extra></extra>',
+                hovertemplate=f'{date_col}: %{{x|%Y-%m-%d}}<br>{y_axis_label}: %{{y:,.2f}}<extra></extra>',
             )
+            rating_range = _rating_y_axis_range(metric_col, dt_df[metric_col]) if metric_col else None
+            if rating_range:
+                fig_line.update_yaxes(range=rating_range)
             charts.append({
                 'id': 'line_chart',
                 'type': 'Line Chart',
                 'title': title,
-                'subtitle': 'Perkembangan nilai data secara kronologis berdasarkan kolom tanggal aktif.',
-                'html': _apply_layout(fig_line, title, date_col, y_col),
+                'subtitle': f'Menampilkan {y_axis_label} per {bucket_label}; sumbu X menunjukkan waktu dan sumbu Y menunjukkan nilai.',
+                'takeaway': _line_chart_takeaway(
+                    agg,
+                    '_bucket',
+                    y_col,
+                    '%Y-%m' if span_days > 120 else '%Y-%m-%d',
+                ),
+                'html': _apply_layout(fig_line, title, date_col, y_axis_label),
             })
         else:
             skipped.append({
@@ -424,18 +489,18 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
     if group_col:
         if metric_col:
             aggregation_method = _bar_aggregation_method(metric_col)
-            bar_metric_label = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
+            y_bar = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else f'Total {metric_col}'
             bar_df = (
                 df.groupby(group_col, dropna=False)[metric_col]
                 .agg(aggregation_method)
                 .reset_index()
                 .sort_values(metric_col, ascending=False)
                 .head(12)
-                .rename(columns={metric_col: bar_metric_label})
+                .rename(columns={metric_col: y_bar})
             )
             bar_df[group_col] = bar_df[group_col].fillna('Tidak Diketahui').astype(str)
-            y_bar = bar_metric_label
-            title = f'Perbandingan {bar_metric_label} per {group_col} (Top {len(bar_df)})'
+            title = f'Perbandingan {y_bar} per {group_col} (Top {len(bar_df)})'
+            text_format = '.3f' if aggregation_method == 'mean' else '.2s'
         else:
             bar_df = (
                 df[group_col].fillna('Tidak Diketahui').astype(str)
@@ -446,20 +511,24 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             bar_df.columns = [group_col, 'Jumlah Record']
             y_bar = 'Jumlah Record'
             title = f'Distribusi Jumlah Record per {group_col}'
+            text_format = '.2s'
 
         fig_bar = px.bar(
             bar_df, x=group_col, y=y_bar,
             color_discrete_sequence=['#2563EB'],
-            text_auto='.2s',
+            text_auto=text_format,
         )
+        fig_bar.update_yaxes(rangemode='tozero')
         fig_bar.update_traces(
+            marker_color=_bar_colors(bar_df[y_bar], '#2563EB'),
             hovertemplate=f'{group_col}: %{{x}}<br>{y_bar}: %{{y:,.2f}}<extra></extra>',
         )
         charts.append({
             'id': 'bar_chart',
             'type': 'Bar Chart',
             'title': title,
-            'subtitle': f'Membandingkan agregasi {y_bar} antar kelompok pada kolom "{group_col}".',
+            'subtitle': f'Membandingkan {y_bar} antar {group_col}; nilai tertinggi disorot oranye.',
+            'takeaway': _comparison_takeaway(bar_df[group_col], bar_df[y_bar], y_bar),
             'html': _apply_layout(fig_bar, title, group_col, y_bar),
         })
     else:
@@ -472,7 +541,7 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
     if cat_col and reg_col and reg_col != group_col:
         if metric_col:
             aggregation_method = _bar_aggregation_method(metric_col)
-            y_reg = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
+            y_reg = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else f'Total {metric_col}'
             reg_df = (
                 df.groupby(reg_col, dropna=False)[metric_col]
                 .agg(aggregation_method)
@@ -497,12 +566,15 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             reg_df, x=y_reg, y=reg_col, orientation='h',
             color_discrete_sequence=['#0EA5E9'],
         )
+        fig_reg.update_xaxes(rangemode='tozero')
+        fig_reg.update_traces(marker_color=_bar_colors(reg_df[y_reg], '#0EA5E9'))
         title_reg = f'Perbandingan {y_reg} Berdasarkan Wilayah ({reg_col})'
         charts.append({
             'id': 'region_bar_chart',
             'type': 'Bar Chart Wilayah',
             'title': title_reg,
-            'subtitle': f'Distribusi performa antar wilayah berdasarkan kolom "{reg_col}".',
+            'subtitle': f'Membandingkan {y_reg} antar {reg_col}; nilai tertinggi disorot oranye.',
+            'takeaway': _comparison_takeaway(reg_df[reg_col], reg_df[y_reg], y_reg),
             'html': _apply_layout(fig_reg, title_reg, y_reg, reg_col),
         })
 
@@ -514,16 +586,21 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             color_discrete_sequence=['#1E40AF'],
         )
         mean_val = float(hist_df[metric_col].mean())
+        median_val = float(hist_df[metric_col].median())
         fig_hist.add_vline(
             x=mean_val, line_dash='dash', line_color='#D97706',
-            annotation_text=f'Mean: {format_number(mean_val)}',
+            annotation_text=f'Rata-rata: {format_number(mean_val)}',
         )
         title_hist = f'Distribusi Frekuensi {metric_col}'
         charts.append({
             'id': 'histogram_chart',
             'type': 'Histogram',
             'title': title_hist,
-            'subtitle': f'Sebaran nilai numerik "{metric_col}" beserta garis rata-rata aktual.',
+            'subtitle': f'Sumbu X menunjukkan nilai {metric_col}; sumbu Y menunjukkan jumlah data per rentang. Garis putus-putus menandai rata-rata.',
+            'takeaway': (
+                f'Rata-rata {format_number(mean_val)} dan median {format_number(median_val)}. '
+                'Jarak yang besar di antara keduanya dapat menandakan sebaran miring atau pengaruh nilai ekstrem.'
+            ),
             'html': _apply_layout(fig_hist, title_hist, metric_col, 'Frekuensi'),
         })
     else:
@@ -553,11 +630,25 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             title_box = f'Persebaran & Deteksi Outlier {metric_col}'
             x_box = ''
 
+        if group_col and group_col in box_df.columns and not box_df.empty:
+            group_medians = box_df.groupby(group_col)[metric_col].median().dropna()
+            if not group_medians.empty:
+                highest_group = group_medians.idxmax()
+                box_takeaway = (
+                    f'Median {metric_col} tertinggi ada pada {highest_group} '
+                    f'({format_number(float(group_medians.loc[highest_group]))}).'
+                )
+            else:
+                box_takeaway = f'Tidak ada nilai {metric_col} yang dapat diringkas pada kelompok ini.'
+        else:
+            box_takeaway = f'Median {metric_col} adalah {format_number(float(box_df[metric_col].median()))}.'
+
         charts.append({
             'id': 'boxplot_chart',
             'type': 'Boxplot',
             'title': title_box,
-            'subtitle': 'Menampilkan kuartil (Q1, median, Q3) serta titik outlier berdasarkan metode IQR.',
+            'subtitle': 'Garis di dalam kotak adalah median; kotak merangkum 50% data tengah. Titik di luar whisker menandai nilai ekstrem menurut IQR.',
+            'takeaway': box_takeaway,
             'html': _apply_layout(fig_box, title_box, x_box, metric_col),
         })
     else:
@@ -584,11 +675,21 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
                 color_discrete_sequence=PALETTE, opacity=0.8,
             )
             title_sc = f'Hubungan {metric_col} vs {sec_metric_col} ({corr_str})'
+            if pd.notna(corr_val):
+                strength = 'kuat' if abs(corr_val) >= 0.7 else 'sedang' if abs(corr_val) >= 0.3 else 'lemah'
+                direction = 'positif' if corr_val > 0 else 'negatif' if corr_val < 0 else 'netral'
+                scatter_takeaway = (
+                    f'Korelasi linear {direction} {strength} (r = {corr_val:+.3f}). '
+                    'Korelasi menunjukkan keterkaitan, bukan sebab-akibat.'
+                )
+            else:
+                scatter_takeaway = 'Korelasi tidak dapat dihitung dari pasangan nilai yang tersedia.'
             charts.append({
                 'id': 'scatter_chart',
                 'type': 'Scatter Plot',
                 'title': title_sc,
-                'subtitle': f'Pola keterkaitan antara "{metric_col}" dan "{sec_metric_col}" (korelasi Pearson {corr_str}).',
+                'subtitle': f'Setiap titik mewakili satu record; sumbu X adalah {metric_col} dan sumbu Y adalah {sec_metric_col}.',
+                'takeaway': scatter_takeaway,
                 'html': _apply_layout(fig_scatter, title_sc, metric_col, sec_metric_col),
             })
         else:
@@ -620,11 +721,26 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
             )
         )
         title_heat = 'Heatmap Korelasi Variabel Numerik'
+        correlation_pairs = [
+            (left, right, float(corr_matrix.loc[left, right]))
+            for index, left in enumerate(corr_matrix.columns)
+            for right in corr_matrix.columns[index + 1:]
+            if pd.notna(corr_matrix.loc[left, right])
+        ]
+        if correlation_pairs:
+            strongest_pair = max(correlation_pairs, key=lambda pair: abs(pair[2]))
+            heatmap_takeaway = (
+                f'Korelasi terkuat pada pasangan {strongest_pair[0]} dan {strongest_pair[1]} '
+                f'(r = {strongest_pair[2]:+.3f}). Korelasi menunjukkan keterkaitan, bukan sebab-akibat.'
+            )
+        else:
+            heatmap_takeaway = 'Belum ada pasangan variabel dengan korelasi yang dapat dihitung.'
         charts.append({
             'id': 'heatmap_chart',
             'type': 'Heatmap Korelasi',
             'title': title_heat,
-            'subtitle': 'Matriks korelasi Pearson (-1 hingga +1) antar variabel numerik aktual.',
+            'subtitle': 'Warna menunjukkan arah dan kekuatan hubungan linear: nilai mendekati +1 searah, 0 lemah, dan -1 berlawanan arah.',
+            'takeaway': heatmap_takeaway,
             'html': _apply_layout(fig_heat, title_heat, '', '', height=420),
         })
     else:

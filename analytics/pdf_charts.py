@@ -6,7 +6,12 @@ import numpy as np
 import pandas as pd
 
 from datasets.models import AnalysisConfig
-from .services import _bar_aggregation_method, _numeric_analysis_columns
+from .services import (
+    _bar_aggregation_method,
+    _bar_colors,
+    _numeric_analysis_columns,
+    _rating_y_axis_range,
+)
 
 
 def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[tuple[str, io.BytesIO]]:
@@ -41,7 +46,7 @@ def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[t
             else:
                 dt_df['_bucket'] = dt_df['_dt'].dt.floor('D')
             if metric_col:
-                agg = dt_df.groupby('_bucket')[metric_col].sum()
+                agg = dt_df.groupby('_bucket')[metric_col].agg(_bar_aggregation_method(metric_col))
                 y_label = metric_col
             else:
                 agg = dt_df.groupby('_bucket').size()
@@ -49,6 +54,9 @@ def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[t
 
             fig, ax = plt.subplots(figsize=(6.5, 2.8), dpi=150)
             ax.plot(agg.index, agg.values, marker='o', color='#1D4ED8', linewidth=2, markersize=4)
+            rating_range = _rating_y_axis_range(metric_col, dt_df[metric_col]) if metric_col else None
+            if rating_range:
+                ax.set_ylim(rating_range)
             ax.set_title(f'Tren {y_label} Berdasarkan {date_col}', fontsize=10, fontweight='bold', color='#0F172A')
             ax.set_ylabel(y_label)
             ax.grid(True, linestyle='--', alpha=0.4)
@@ -64,15 +72,20 @@ def render_pdf_charts(df: pd.DataFrame, config: AnalysisConfig | None) -> list[t
     if group_col:
         if metric_col:
             aggregation_method = _bar_aggregation_method(metric_col)
-            bar_s = df.groupby(group_col)[metric_col].agg(aggregation_method).sort_values(ascending=False).head(10)
-            y_label = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else metric_col
+            bar_s = (
+                df.groupby(group_col)[metric_col]
+                .agg(aggregation_method)
+                .sort_values(ascending=False)
+                .head(10)
+            )
+            y_label = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else f'Total {metric_col}'
         else:
             bar_s = df[group_col].fillna('Tidak Diketahui').astype(str).value_counts().head(10)
             y_label = 'Jumlah Record'
 
         if len(bar_s) > 0:
             fig, ax = plt.subplots(figsize=(6.5, 2.8), dpi=150)
-            ax.bar([str(x)[:18] for x in bar_s.index], bar_s.values, color='#2563EB')
+            ax.bar([str(x)[:18] for x in bar_s.index], bar_s.values, color=_bar_colors(bar_s, '#2563EB'))
             ax.set_title(f'Perbandingan {y_label} per {group_col}', fontsize=10, fontweight='bold', color='#0F172A')
             ax.set_ylabel(y_label)
             ax.grid(axis='y', linestyle='--', alpha=0.4)
