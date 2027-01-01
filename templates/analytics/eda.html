@@ -3,7 +3,10 @@
 {% if not has_active_dataset %}
     {% include "partials/empty_state.html" %}
 {% else %}
-    {% include "partials/filter_bar.html" %}
+    <div class="alert alert-info d-flex align-items-center mb-4" role="note">
+        <i class="bi bi-info-circle me-2"></i>
+        <span>EDA menggunakan keseluruhan dataset <strong>Cleaned</strong> dan tidak mengikuti filter halaman Analitik Visualisasi.</span>
+    </div>
 
     <!-- 1. Ringkasan Kualitas & Informasi Dataset -->
     <div class="row g-3 mb-4">

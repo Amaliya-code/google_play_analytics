@@ -53,7 +53,128 @@ def _bar_colors(values: pd.Series, base_color: str) -> list[str]:
 def _rating_y_axis_range(metric_col: str, values: pd.Series) -> tuple[int, int] | None:
     if 'rating' not in metric_col.casefold():
         return None
-    return (0, 20) if values.gt(5).any() else (0, 5)
+    return (0, 5)
+
+
+def _valid_rating_series(series: pd.Series, metric_col: str) -> pd.Series:
+    if 'rating' not in metric_col.casefold():
+        return pd.to_numeric(series, errors='coerce').dropna()
+    numeric = pd.to_numeric(series, errors='coerce')
+    return numeric.where(numeric.between(1, 5)).dropna()
+
+
+def _format_correlation(value: float, diagonal: bool = False) -> str:
+    """Format Pearson values for Heatmap labels, hover, and takeaways."""
+    if pd.isna(value):
+        return 'N/A'
+    if diagonal:
+        return '1'
+
+    rounded = round(float(value), 3)
+    if rounded == 0:
+        return '0'
+    formatted = f'{abs(rounded):.3f}'.rstrip('0').rstrip('.')
+    return f'-{formatted}' if rounded < 0 else formatted
+
+
+def _pearson_heatmap_matrix(df: pd.DataFrame, num_cols: list[str] | None = None) -> tuple[pd.DataFrame, list[str]]:
+    """Build one consistently validated Pearson matrix for EDA and Visualizations."""
+    preferred_columns = []
+    for preferred_name in ('rating', 'reviews', 'price'):
+        matched = next((c for c in df.columns if preferred_name in c.casefold()), '')
+        if matched:
+            preferred_columns.append(matched)
+
+    if len(preferred_columns) < 2:
+        fallback_cols = num_cols or _numeric_analysis_columns(df)
+        preferred_columns = [c for c in fallback_cols if df[c].dropna().nunique() >= 2][:10]
+
+    if len(preferred_columns) < 2:
+        return pd.DataFrame(), []
+
+    source = df[preferred_columns].copy()
+    for col in preferred_columns:
+        source[col] = pd.to_numeric(source[col], errors='coerce')
+        if 'rating' in col.casefold():
+            source[col] = source[col].where(source[col].between(1, 5))
+        if 'reviews' in col.casefold():
+            source[col] = source[col].where(source[col] >= 0)
+        if 'price' in col.casefold():
+            source[col] = source[col].where(source[col] >= 0)
+
+    return source.corr(method='pearson'), preferred_columns
+
+
+def _iqr_stats(series: pd.Series) -> dict[str, float | int]:
+    values = pd.to_numeric(series, errors='coerce').dropna().astype(float)
+    if values.empty:
+        return {
+            'count': 0,
+            'q1': float('nan'),
+            'median': float('nan'),
+            'q3': float('nan'),
+            'iqr': float('nan'),
+            'lower': float('nan'),
+            'upper': float('nan'),
+            'outlier_count': 0,
+            'outlier_pct': 0.0,
+        }
+
+    q1 = float(values.quantile(0.25))
+    median = float(values.median())
+    q3 = float(values.quantile(0.75))
+    iqr = q3 - q1
+    lower = q1 - 1.5 * iqr
+    upper = q3 + 1.5 * iqr
+    outlier_count = int(((values < lower) | (values > upper)).sum())
+    return {
+        'count': int(len(values)),
+        'q1': q1,
+        'median': median,
+        'q3': q3,
+        'iqr': iqr,
+        'lower': lower,
+        'upper': upper,
+        'outlier_count': outlier_count,
+        'outlier_pct': float(outlier_count / len(values) * 100.0),
+    }
+
+
+def _rating_reviews_app_pairs(
+    df: pd.DataFrame,
+    rating_col: str,
+    reviews_col: str,
+    app_col: str = '',
+) -> pd.DataFrame:
+    """Create one valid Rating-Reviews pair per unique application."""
+    if not rating_col or not reviews_col or rating_col not in df.columns or reviews_col not in df.columns:
+        return pd.DataFrame(columns=['Aplikasi', 'Reviews', 'Rating'])
+
+    work = df[[c for c in (app_col, rating_col, reviews_col) if c and c in df.columns]].copy()
+    work['_rating_valid'] = pd.to_numeric(work[rating_col], errors='coerce')
+    work['_rating_valid'] = work['_rating_valid'].where(work['_rating_valid'].between(1, 5))
+    work['_reviews_valid'] = pd.to_numeric(work[reviews_col], errors='coerce')
+    work['_reviews_valid'] = work['_reviews_valid'].where(work['_reviews_valid'] >= 0)
+    work = work.dropna(subset=['_rating_valid', '_reviews_valid'])
+
+    if app_col and app_col in work.columns:
+        work[app_col] = work[app_col].fillna('').astype(str).str.strip()
+        work = work[
+            work[app_col].ne('')
+            & ~work[app_col].str.casefold().isin(['nan', 'none', 'null', 'tidak diketahui'])
+        ]
+        return (
+            work.groupby(app_col, as_index=False)
+            .agg(Reviews=('_reviews_valid', 'mean'), Rating=('_rating_valid', 'mean'))
+            .rename(columns={app_col: 'Aplikasi'})
+            .dropna(subset=['Aplikasi', 'Reviews', 'Rating'])
+        )
+
+    return pd.DataFrame({
+        'Aplikasi': [f'Aplikasi {idx + 1}' for idx in range(len(work))],
+        'Reviews': work['_reviews_valid'].astype(float).to_numpy(),
+        'Rating': work['_rating_valid'].astype(float).to_numpy(),
+    })
 
 
 def _comparison_takeaway(groups: pd.Series, values: pd.Series, value_label: str) -> str:
@@ -235,32 +356,39 @@ def compute_kpis(
         temp = df.copy()
         temp['_dt'] = pd.to_datetime(temp[date_col], errors='coerce')
         temp = temp.dropna(subset=['_dt']).sort_values('_dt')
-        unique_dates = temp['_dt'].dt.to_period('M').unique() if temp['_dt'].nunique() > 31 else temp['_dt'].unique()
-        if len(unique_dates) >= 2:
-            if temp['_dt'].nunique() > 31:
-                temp['_period'] = temp['_dt'].dt.to_period('M')
+        if len(temp) >= 2:
+            if 'rating' in metric_col.casefold():
+                temp['_metric_valid'] = pd.to_numeric(temp[metric_col], errors='coerce')
+                temp['_metric_valid'] = temp['_metric_valid'].where(temp['_metric_valid'].between(1, 5))
+                temp = temp.dropna(subset=['_metric_valid'])
+                if len(temp) >= 2:
+                    span_days = (temp['_dt'].max() - temp['_dt'].min()).days
+                    temp['_period'] = temp['_dt'].dt.to_period('M') if span_days > 90 else temp['_dt'].dt.floor('D')
+                    period_means = temp.groupby('_period')['_metric_valid'].mean().dropna()
+                    if len(period_means) >= 2:
+                        prev_val = float(period_means.iloc[0])
+                        curr_val = float(period_means.iloc[-1])
+                    else:
+                        prev_val = curr_val = 0.0
+                else:
+                    prev_val = curr_val = 0.0
             else:
-                temp['_period'] = temp['_dt']
-            periods = sorted(temp['_period'].unique())
-            mid = len(periods) // 2
-            prev_periods = set(periods[:mid])
-            curr_periods = set(periods[mid:])
-            prev_df = temp[temp['_period'].isin(prev_periods)]
-            curr_df = temp[temp['_period'].isin(curr_periods)]
-            if metric_col:
-                prev_val = float(prev_df[metric_col].sum())
-                curr_val = float(curr_df[metric_col].sum())
-            else:
-                prev_val = float(len(prev_df))
-                curr_val = float(len(curr_df))
+                span_days = (temp['_dt'].max() - temp['_dt'].min()).days
+                temp['_period'] = temp['_dt'].dt.to_period('M') if span_days > 90 else temp['_dt'].dt.floor('D')
+                period_values = temp.groupby('_period')[metric_col].sum()
+                if len(period_values) >= 2:
+                    prev_val = float(period_values.iloc[0])
+                    curr_val = float(period_values.iloc[-1])
+                else:
+                    prev_val = curr_val = 0.0
             if prev_val != 0:
                 growth_pct = ((curr_val - prev_val) / abs(prev_val)) * 100.0
                 direction = 'naik' if growth_pct >= 0 else 'turun'
-                period_comparison = f'{growth_pct:+.1f}% ({direction} dibanding paruh periode awal)'
+                period_comparison = f'{growth_pct:+.1f}% ({direction} dari periode awal ke periode akhir)'
 
     if metric_col and df[metric_col].notna().any():
-        series = df[metric_col].dropna().astype(float)
-        agg_method = config.aggregation_method if config else 'sum'
+        series = _valid_rating_series(df[metric_col], metric_col) if 'rating' in metric_col.casefold() else df[metric_col].dropna().astype(float)
+        agg_method = 'mean' if 'rating' in metric_col.casefold() else (config.aggregation_method if config else 'sum')
         if agg_method == 'mean':
             agg_val = float(series.mean())
             agg_title = f'Rata-rata {metric_col}'
@@ -421,51 +549,67 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
         dt_df = dt_df.dropna(subset=['_dt']).sort_values('_dt')
         if dt_df['_dt'].nunique() >= 2:
             span_days = (dt_df['_dt'].max() - dt_df['_dt'].min()).days
-            if span_days > 120:
+            if span_days > 90:
                 dt_df['_bucket'] = dt_df['_dt'].dt.to_period('M').dt.to_timestamp()
                 bucket_label = f'{date_col} (Bulanan)'
             else:
                 dt_df['_bucket'] = dt_df['_dt'].dt.floor('D')
                 bucket_label = date_col
 
-            if metric_col:
-                aggregation_method = _bar_aggregation_method(metric_col)
-                agg = dt_df.groupby('_bucket', as_index=False)[metric_col].agg(aggregation_method)
-                aggregation_label = 'Rata-rata' if aggregation_method == 'mean' else 'Total'
-                y_col = metric_col
-                y_axis_label = f'{aggregation_label} {metric_col}'
-            else:
-                agg = dt_df.groupby('_bucket', as_index=False).size().rename(columns={'size': 'Jumlah Record'})
-                y_col = 'Jumlah Record'
-                aggregation_label = 'jumlah record'
-                y_axis_label = 'Jumlah Record'
-            title = f'Tren {y_axis_label} Berdasarkan {bucket_label}'
+            skip_line = False
+            if metric_col and 'rating' in metric_col.casefold():
+                dt_df['_rating_valid'] = pd.to_numeric(dt_df[metric_col], errors='coerce')
+                dt_df['_rating_valid'] = dt_df['_rating_valid'].where(dt_df['_rating_valid'].between(1, 5))
+                dt_df = dt_df.dropna(subset=['_rating_valid'])
+                if dt_df['_dt'].nunique() < 2:
+                    skipped.append({
+                        'type': 'Line Chart',
+                        'reason': 'Tidak ada minimal dua periode dengan nilai Rating valid 1–5 pada data terfilter.',
+                    })
+                    skip_line = True
 
-            fig_line = px.line(
-                agg, x='_bucket', y=y_col, markers=True,
-                color_discrete_sequence=['#1D4ED8'],
-            )
-            fig_line.update_traces(
-                line={'width': 2.5},
-                marker={'size': 6},
-                hovertemplate=f'{date_col}: %{{x|%Y-%m-%d}}<br>{y_axis_label}: %{{y:,.2f}}<extra></extra>',
-            )
-            rating_range = _rating_y_axis_range(metric_col, dt_df[metric_col]) if metric_col else None
-            if rating_range:
-                fig_line.update_yaxes(range=rating_range)
-            charts.append({
-                'id': 'line_chart',
-                'type': 'Line Chart',
-                'title': title,
-                'subtitle': f'Menampilkan {y_axis_label} per {bucket_label}; sumbu X menunjukkan waktu dan sumbu Y menunjukkan nilai.',
-                'takeaway': _line_chart_takeaway(
-                    agg,
-                    '_bucket',
-                    y_col,
-                    '%Y-%m' if span_days > 120 else '%Y-%m-%d',
-                ),
-                'html': _apply_layout(fig_line, title, date_col, y_axis_label),
-            })
+            if not skip_line:
+                if metric_col:
+                    aggregation_method = _bar_aggregation_method(metric_col)
+                    value_col = '_rating_valid' if 'rating' in metric_col.casefold() else metric_col
+                    agg = dt_df.groupby('_bucket', as_index=False)[value_col].agg(aggregation_method)
+                    if 'rating' in metric_col.casefold():
+                        agg = agg.rename(columns={'_rating_valid': metric_col})
+                    aggregation_label = 'Rata-rata' if aggregation_method == 'mean' else 'Total'
+                    y_col = metric_col
+                    y_axis_label = f'{aggregation_label} {metric_col}'
+                else:
+                    agg = dt_df.groupby('_bucket', as_index=False).size().rename(columns={'size': 'Jumlah Record'})
+                    y_col = 'Jumlah Record'
+                    aggregation_label = 'jumlah record'
+                    y_axis_label = 'Jumlah Record'
+                title = f'Tren {y_axis_label} Berdasarkan {bucket_label}'
+
+                fig_line = px.line(
+                    agg, x='_bucket', y=y_col, markers=True,
+                    color_discrete_sequence=['#1D4ED8'],
+                )
+                fig_line.update_traces(
+                    line={'width': 2.5},
+                    marker={'size': 6},
+                    hovertemplate=f'{date_col}: %{{x|%Y-%m-%d}}<br>{y_axis_label}: %{{y:,.2f}}<extra></extra>',
+                )
+                rating_range = _rating_y_axis_range(metric_col, dt_df[metric_col]) if metric_col else None
+                if rating_range:
+                    fig_line.update_yaxes(range=rating_range)
+                charts.append({
+                    'id': 'line_chart',
+                    'type': 'Line Chart',
+                    'title': title,
+                    'subtitle': f'Menampilkan {y_axis_label} per {bucket_label}; sumbu X menunjukkan waktu dan sumbu Y menunjukkan nilai.',
+                    'takeaway': _line_chart_takeaway(
+                        agg,
+                        '_bucket',
+                        y_col,
+                        '%Y-%m' if span_days > 120 else '%Y-%m-%d',
+                    ),
+                    'html': _apply_layout(fig_line, title, date_col, y_axis_label),
+                })
         else:
             skipped.append({
                 'type': 'Line Chart',
@@ -490,13 +634,21 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
         if metric_col:
             aggregation_method = _bar_aggregation_method(metric_col)
             y_bar = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else f'Total {metric_col}'
+            bar_source = df[[group_col, metric_col]].copy()
+            if 'rating' in metric_col.casefold():
+                bar_source['_rating_valid'] = pd.to_numeric(bar_source[metric_col], errors='coerce')
+                bar_source['_rating_valid'] = bar_source['_rating_valid'].where(bar_source['_rating_valid'].between(1, 5))
+                bar_source = bar_source.dropna(subset=['_rating_valid'])
+                value_col = '_rating_valid'
+            else:
+                value_col = metric_col
             bar_df = (
-                df.groupby(group_col, dropna=False)[metric_col]
+                bar_source.groupby(group_col, dropna=False)[value_col]
                 .agg(aggregation_method)
                 .reset_index()
-                .sort_values(metric_col, ascending=False)
+                .sort_values(value_col, ascending=False)
                 .head(12)
-                .rename(columns={metric_col: y_bar})
+                .rename(columns={value_col: y_bar})
             )
             bar_df[group_col] = bar_df[group_col].fillna('Tidak Diketahui').astype(str)
             title = f'Perbandingan {y_bar} per {group_col} (Top {len(bar_df)})'
@@ -542,13 +694,21 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
         if metric_col:
             aggregation_method = _bar_aggregation_method(metric_col)
             y_reg = f'Rata-rata {metric_col}' if aggregation_method == 'mean' else f'Total {metric_col}'
+            reg_source = df[[reg_col, metric_col]].copy()
+            if 'rating' in metric_col.casefold():
+                reg_source['_rating_valid'] = pd.to_numeric(reg_source[metric_col], errors='coerce')
+                reg_source['_rating_valid'] = reg_source['_rating_valid'].where(reg_source['_rating_valid'].between(1, 5))
+                reg_source = reg_source.dropna(subset=['_rating_valid'])
+                region_value_col = '_rating_valid'
+            else:
+                region_value_col = metric_col
             reg_df = (
-                df.groupby(reg_col, dropna=False)[metric_col]
+                reg_source.groupby(reg_col, dropna=False)[region_value_col]
                 .agg(aggregation_method)
                 .reset_index()
-                .sort_values(metric_col, ascending=True)
+                .sort_values(region_value_col, ascending=True)
                 .tail(12)
-                .rename(columns={metric_col: y_reg})
+                .rename(columns={region_value_col: y_reg})
             )
             reg_df[reg_col] = reg_df[reg_col].fillna('Tidak Diketahui').astype(str)
         else:
@@ -611,113 +771,212 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
 
     # 4. Boxplot (spread & outlier detection)
     if metric_col and df[metric_col].dropna().nunique() >= 2:
-        if group_col and df[group_col].nunique(dropna=True) <= 10:
-            box_df = df[[group_col, metric_col]].dropna(subset=[metric_col]).copy()
-            box_df[group_col] = box_df[group_col].fillna('Tidak Diketahui').astype(str)
-            fig_box = px.box(
-                box_df, x=group_col, y=metric_col, color=group_col,
-                color_discrete_sequence=PALETTE,
-            )
-            fig_box.update_layout(showlegend=False)
-            title_box = f'Persebaran & Outlier {metric_col} per {group_col}'
-            x_box = group_col
+        box_source = df[[metric_col] + ([group_col] if group_col and group_col in df.columns else [])].copy()
+        if 'rating' in metric_col.casefold():
+            box_source['_rating_valid'] = pd.to_numeric(box_source[metric_col], errors='coerce')
+            box_source['_rating_valid'] = box_source['_rating_valid'].where(box_source['_rating_valid'].between(1, 5))
+            box_source = box_source.dropna(subset=['_rating_valid'])
+            box_source['_metric_valid'] = box_source['_rating_valid']
+            box_value_col = '_metric_valid'
         else:
-            box_df = df[[metric_col]].dropna()
-            fig_box = px.box(
-                box_df, y=metric_col,
-                color_discrete_sequence=['#0D9488'],
-            )
-            title_box = f'Persebaran & Deteksi Outlier {metric_col}'
-            x_box = ''
+            box_source['_metric_valid'] = pd.to_numeric(box_source[metric_col], errors='coerce')
+            box_source = box_source.dropna(subset=['_metric_valid'])
+            box_value_col = '_metric_valid'
 
-        if group_col and group_col in box_df.columns and not box_df.empty:
-            group_medians = box_df.groupby(group_col)[metric_col].median().dropna()
-            if not group_medians.empty:
-                highest_group = group_medians.idxmax()
-                box_takeaway = (
-                    f'Median {metric_col} tertinggi ada pada {highest_group} '
-                    f'({format_number(float(group_medians.loc[highest_group]))}).'
+        if box_source.empty or len(box_source) < 2:
+            skipped.append({
+                'type': 'Boxplot',
+                'reason': 'Tidak ada minimal dua nilai numerik valid pada filter aktif untuk menghitung persebaran IQR.',
+            })
+        else:
+            box_df = box_source[[box_value_col] + ([group_col] if group_col and group_col in box_source.columns else [])].copy()
+            box_df = box_df.rename(columns={box_value_col: metric_col})
+            if group_col and group_col in box_df.columns and df[group_col].nunique(dropna=True) <= 10:
+                box_df[group_col] = box_df[group_col].fillna('Tidak Diketahui').astype(str)
+                fig_box = px.box(
+                    box_df, x=group_col, y=metric_col, color=group_col,
+                    color_discrete_sequence=PALETTE,
                 )
+                fig_box.update_layout(showlegend=False)
+                title_box = f'Persebaran & Outlier {metric_col} per {group_col}'
+                x_box = group_col
             else:
-                box_takeaway = f'Tidak ada nilai {metric_col} yang dapat diringkas pada kelompok ini.'
-        else:
-            box_takeaway = f'Median {metric_col} adalah {format_number(float(box_df[metric_col].median()))}.'
+                fig_box = px.box(
+                    box_df, y=metric_col,
+                    color_discrete_sequence=['#0D9488'],
+                )
+                title_box = f'Persebaran & Deteksi Outlier {metric_col}'
+                x_box = ''
 
-        charts.append({
-            'id': 'boxplot_chart',
-            'type': 'Boxplot',
-            'title': title_box,
-            'subtitle': 'Garis di dalam kotak adalah median; kotak merangkum 50% data tengah. Titik di luar whisker menandai nilai ekstrem menurut IQR.',
-            'takeaway': box_takeaway,
-            'html': _apply_layout(fig_box, title_box, x_box, metric_col),
-        })
+            stats = _iqr_stats(box_df[metric_col])
+            if 'rating' in metric_col.casefold():
+                whisker_lower = max(stats["q1"] - 1.5 * stats["iqr"], box_df[metric_col].min())
+                whisker_upper = min(stats["q3"] + 1.5 * stats["iqr"], box_df[metric_col].max())
+                box_takeaway = (
+                    f'Q1 {format_number(stats["q1"])}, median {format_number(stats["median"])}, '
+                    f'Q3 {format_number(stats["q3"])}, IQR {format_number(stats["iqr"])}, '
+                    f'lower whisker {format_number(whisker_lower)}, upper whisker {format_number(whisker_upper)}. '
+                    f'Batas IQR: {format_number(stats["lower"])} sampai {format_number(stats["upper"])}. '
+                    f'Terdeteksi {int(stats["outlier_count"]):,} outlier '
+                    f'({stats["outlier_pct"]:.1f}% dari {int(stats["count"]):,} Rating valid).'
+                )
+                concentration = '50% Rating tengah terkonsentrasi'
+                concentration += (
+                    f' pada rentang {format_number(stats["q1"])}–{format_number(stats["q3"])}.'
+                    f' Median {format_number(stats["median"])} menunjukkan titik tengah distribusi.'
+                )
+                if int(stats["outlier_count"]) > 0:
+                    concentration += (
+                        f' Sebanyak {int(stats["outlier_count"]):,} nilai terletak di luar batas IQR, '
+                        'sehingga perlu ditinjau sebagai variasi ekstrem dalam data, bukan bukti kualitas aplikasi.'
+                    )
+                else:
+                    concentration += (
+                        ' Tidak ada nilai yang terdeteksi di luar batas IQR pada filter aktif.'
+                    )
+                box_takeaway += ' ' + concentration
+                if group_col and group_col in box_df.columns:
+                    group_medians = box_df.groupby(group_col)[metric_col].median().dropna()
+                    if not group_medians.empty:
+                        highest_group = group_medians.idxmax()
+                        lowest_group = group_medians.idxmin()
+                        box_takeaway += (
+                            f' Median tertinggi pada "{highest_group}" '
+                            f'({format_number(float(group_medians.loc[highest_group]))}); '
+                            f'median terendah pada "{lowest_group}" '
+                            f'({format_number(float(group_medians.loc[lowest_group]))}).'
+                        )
+            else:
+                box_takeaway = (
+                    f'Q1 {format_number(stats["q1"])}, median {format_number(stats["median"])}, '
+                    f'Q3 {format_number(stats["q3"])}, IQR {format_number(stats["iqr"])}, '
+                    f'batas bawah {format_number(stats["lower"])}, batas atas {format_number(stats["upper"])}, '
+                    f'dan {int(stats["outlier_count"]):,} outlier '
+                    f'({stats["outlier_pct"]:.1f}% dari {int(stats["count"]):,} nilai valid).'
+                )
+
+            charts.append({
+                'id': 'boxplot_chart',
+                'type': 'Boxplot',
+                'title': title_box,
+                'subtitle': 'Garis di dalam kotak adalah median; kotak merangkum 50% data tengah. Titik di luar whisker menandai nilai ekstrem menurut IQR 1,5×.',
+                'takeaway': box_takeaway,
+                'html': _apply_layout(fig_box, title_box, x_box, metric_col),
+            })
     else:
         skipped.append({
             'type': 'Boxplot',
             'reason': 'Tidak tersedia variabel numerik yang memadai untuk visualisasi Boxplot.',
         })
 
-    # 5. Scatter Plot (requires >= 2 numeric columns)
-    if metric_col and sec_metric_col:
-        sc_df = df[[metric_col, sec_metric_col]].dropna()
-        if len(sc_df) >= 3:
-            corr_val = sc_df[metric_col].corr(sc_df[sec_metric_col])
-            corr_str = f'r = {corr_val:.3f}' if pd.notna(corr_val) else 'r = N/A'
-            color_arg = None
-            plot_df = df[[metric_col, sec_metric_col]].copy()
-            if group_col and df[group_col].nunique(dropna=True) <= 8:
-                plot_df[group_col] = df[group_col].fillna('Tidak Diketahui').astype(str)
-                color_arg = group_col
-            plot_df = plot_df.dropna(subset=[metric_col, sec_metric_col])
+    # 5. Scatter Plot: Reviews (X) vs Rating (Y)
+    rating_col = next((c for c in df.columns if 'rating' in c.casefold()), '')
+    reviews_col = next((c for c in df.columns if 'reviews' in c.casefold()), '')
+    app_col = next((c for c in df.columns if c.casefold() in ('app', 'app name', 'application', 'application name')), '')
+    if not app_col:
+        app_col = next((c for c in df.columns if 'app' in c.casefold()), '')
+
+    if rating_col and reviews_col:
+        plot_source = _rating_reviews_app_pairs(df, rating_col, reviews_col, app_col)
+
+        if len(plot_source) >= 3:
+            corr_val = float(plot_source['Rating'].corr(plot_source['Reviews']))
+            corr_str = f'r = {corr_val:+.3f}' if pd.notna(corr_val) else 'r = N/A'
+            plot_df = plot_source[['Reviews', 'Rating']].copy()
+            hover_name = 'Aplikasi' if 'Aplikasi' in plot_source.columns else None
+            if hover_name:
+                plot_df['Aplikasi'] = plot_source['Aplikasi']
 
             fig_scatter = px.scatter(
-                plot_df, x=metric_col, y=sec_metric_col, color=color_arg,
-                color_discrete_sequence=PALETTE, opacity=0.8,
+                plot_df,
+                x='Reviews',
+                y='Rating',
+                hover_name='Aplikasi' if hover_name else None,
+                color_discrete_sequence=PALETTE,
             )
-            title_sc = f'Hubungan {metric_col} vs {sec_metric_col} ({corr_str})'
+            fig_scatter.update_traces(
+                mode='markers',
+                marker={'size': 8, 'opacity': 0.55, 'color': '#0EA5E9'},
+                hovertemplate=(
+                    '%{hovertext}<br>Reviews: %{x:,.0f}<br>Rating: %{y:.2f}<extra></extra>'
+                    if hover_name
+                    else 'Reviews: %{x:,.0f}<br>Rating: %{y:.2f}<extra></extra>'
+                ),
+            )
+            fig_scatter.update_layout(showlegend=False)
+            fig_scatter.update_xaxes(title='Jumlah Reviews')
+            fig_scatter.update_yaxes(title='Rating', range=[1, 5])
+            if plot_source['Reviews'].nunique() >= 2:
+                trend_x = plot_source['Reviews'].to_numpy(dtype=float)
+                trend_y = plot_source['Rating'].to_numpy(dtype=float)
+                slope, intercept = np.polyfit(trend_x, trend_y, 1)
+                trend_x_sorted = np.sort(trend_x)
+                trend_y_predicted = slope * trend_x_sorted + intercept
+                fig_scatter.add_trace(go.Scatter(
+                    x=trend_x_sorted,
+                    y=trend_y_predicted,
+                    mode='lines',
+                    line={'color': '#F97316', 'width': 2.5},
+                    name='Garis tren linear',
+                    hovertemplate='Tren linear: y = %{y:.3f}<extra></extra>',
+                ))
+                fig_scatter.update_layout(showlegend=True)
+            title_sc = f'Hubungan Rating dan Reviews ({corr_str})'
             if pd.notna(corr_val):
-                strength = 'kuat' if abs(corr_val) >= 0.7 else 'sedang' if abs(corr_val) >= 0.3 else 'lemah'
-                direction = 'positif' if corr_val > 0 else 'negatif' if corr_val < 0 else 'netral'
+                strength = 'kuat' if abs(corr_val) >= 0.7 else 'sedang' if abs(corr_val) >= 0.4 else 'lemah' if abs(corr_val) >= 0.2 else 'sangat lemah/hampir tidak ada'
+                direction = 'positif/searah' if corr_val > 0 else 'negatif/berlawanan arah' if corr_val < 0 else 'netral'
                 scatter_takeaway = (
-                    f'Korelasi linear {direction} {strength} (r = {corr_val:+.3f}). '
-                    'Korelasi menunjukkan keterkaitan, bukan sebab-akibat.'
+                    f'Korelasi Pearson linear {direction} dengan kekuatan {strength} '
+                    f'(r = {corr_val:+.3f}) dari {len(plot_source):,} pasangan Rating-Reviews aplikasi. '
+                    'Hasil menunjukkan keterkaitan statistik, bukan sebab-akibat.'
                 )
             else:
-                scatter_takeaway = 'Korelasi tidak dapat dihitung dari pasangan nilai yang tersedia.'
+                scatter_takeaway = 'Korelasi Pearson tidak dapat dihitung dari pasangan nilai yang tersedia.'
             charts.append({
                 'id': 'scatter_chart',
                 'type': 'Scatter Plot',
                 'title': title_sc,
-                'subtitle': f'Setiap titik mewakili satu record; sumbu X adalah {metric_col} dan sumbu Y adalah {sec_metric_col}.',
+                'subtitle': f'Setiap titik mewakili satu aplikasi; sumbu X adalah Jumlah Reviews dan sumbu Y adalah Rating pada rentang 1–5.',
                 'takeaway': scatter_takeaway,
-                'html': _apply_layout(fig_scatter, title_sc, metric_col, sec_metric_col),
+                'html': _apply_layout(fig_scatter, title_sc, 'Jumlah Reviews', 'Rating'),
             })
         else:
             skipped.append({
                 'type': 'Scatter Plot',
-                'reason': 'Jumlah baris berpasangan tidak mencukupi (< 3 baris) untuk Scatter Plot.',
+                'reason': 'Jumlah pasangan aplikasi dengan Rating 1–5 dan Reviews valid tidak mencukupi (< 3 titik).',
             })
     else:
         skipped.append({
             'type': 'Scatter Plot',
-            'reason': 'Diperlukan minimal 2 kolom numerik berbeda untuk menampilkan Scatter Plot.',
+            'reason': 'Diperlukan kolom Rating dan Reviews yang tersedia untuk menampilkan Scatter Plot.',
         })
 
-    # 6. Correlation Heatmap (requires >= 2 numeric columns)
-    valid_num_cols = [c for c in num_cols if df[c].dropna().nunique() >= 2][:10]
-    if len(valid_num_cols) >= 2:
-        corr_matrix = df[valid_num_cols].corr().round(3)
+    # 6. Correlation Heatmap (Rating, Reviews, Price)
+    corr_matrix, preferred_heatmap_cols = _pearson_heatmap_matrix(df, num_cols)
+
+    if len(preferred_heatmap_cols) >= 2 and not corr_matrix.empty:
+        display_matrix = corr_matrix.round(3)
+        display_text = [
+            [
+                _format_correlation(float(value), diagonal=(row_index == col_index))
+                if pd.notna(value)
+                else 'N/A'
+                for col_index, value in enumerate(row)
+            ]
+            for row_index, row in enumerate(corr_matrix.values)
+        ]
         fig_heat = go.Figure(
             data=go.Heatmap(
-                z=corr_matrix.values,
+                z=display_matrix.values,
                 x=corr_matrix.columns.tolist(),
                 y=corr_matrix.index.tolist(),
                 colorscale='RdBu',
                 zmin=-1,
                 zmax=1,
-                text=corr_matrix.values.round(2),
+                text=display_text,
                 texttemplate='%{text}',
-                hovertemplate='%{x} vs %{y}<br>Korelasi Pearson: %{z:.3f}<extra></extra>',
+                customdata=display_text,
+                hovertemplate='%{x} vs %{y}<br>Korelasi Pearson: %{customdata}<extra></extra>',
             )
         )
         title_heat = 'Heatmap Korelasi Variabel Numerik'
@@ -729,10 +988,21 @@ def build_visualizations(df: pd.DataFrame, config: AnalysisConfig | None) -> dic
         ]
         if correlation_pairs:
             strongest_pair = max(correlation_pairs, key=lambda pair: abs(pair[2]))
-            heatmap_takeaway = (
-                f'Korelasi terkuat pada pasangan {strongest_pair[0]} dan {strongest_pair[1]} '
-                f'(r = {strongest_pair[2]:+.3f}). Korelasi menunjukkan keterkaitan, bukan sebab-akibat.'
-            )
+            near_zero_pairs = [pair for pair in correlation_pairs if abs(pair[2]) < 0.2]
+            if len(near_zero_pairs) == len(correlation_pairs):
+                heatmap_takeaway = (
+                    f'Seluruh pasangan memiliki hubungan linear sangat lemah atau mendekati nol; '
+                    f'pasangan terkuat adalah {strongest_pair[0]}–{strongest_pair[1]} '
+                    f'(r = {_format_correlation(strongest_pair[2])}). Nilai mendekati nol tidak membuktikan bahwa tidak ada hubungan '
+                    'selain korelasi linear; hanya menunjukkan hubungan linear Pearson sangat lemah.'
+                )
+            else:
+                heatmap_takeaway = (
+                    f'Korelasi terkuat pada pasangan {strongest_pair[0]} dan {strongest_pair[1]} '
+                    f'(r = {_format_correlation(strongest_pair[2])}). Pasangan dengan nilai mendekati nol menunjukkan '
+                    'hubungan linear sangat lemah atau hampir tidak ada; korelasi tidak menggambarkan hubungan non-linear '
+                    'dan tidak menunjukkan sebab-akibat.'
+                )
         else:
             heatmap_takeaway = 'Belum ada pasangan variabel dengan korelasi yang dapat dihitung.'
         charts.append({
@@ -782,6 +1052,8 @@ def compute_eda(df: pd.DataFrame, dataset: Dataset) -> dict[str, Any]:
     outlier_summary = []
     for col in num_cols:
         s = df[col].dropna().astype(float)
+        if 'rating' in col.casefold():
+            s = s.where(s.between(1, 5)).dropna()
         if len(s) == 0:
             continue
         q1 = float(s.quantile(0.25))
@@ -818,35 +1090,248 @@ def compute_eda(df: pd.DataFrame, dataset: Dataset) -> dict[str, Any]:
     corr_rows: list[dict[str, Any]] = []
     corr_heatmap_html = ''
     valid_num_cols = [c for c in num_cols if df[c].dropna().nunique() >= 2][:10]
-    if len(valid_num_cols) >= 2:
-        corr_df = df[valid_num_cols].corr().round(3)
-        corr_headers = corr_df.columns.tolist()
+    corr_df, heatmap_cols = _pearson_heatmap_matrix(df, num_cols)
+    if len(heatmap_cols) >= 2 and not corr_df.empty:
+        corr_df_display = corr_df.round(3)
+        corr_headers = corr_df_display.columns.tolist()
         for idx, row in corr_df.iterrows():
             corr_rows.append({
                 'column': idx,
                 'values': [round(float(v), 3) if pd.notna(v) else None for v in row.tolist()],
             })
+        display_text = [
+            [
+                _format_correlation(float(value), diagonal=(row_index == col_index))
+                if pd.notna(value)
+                else 'N/A'
+                for col_index, value in enumerate(row)
+            ]
+            for row_index, row in enumerate(corr_df.values)
+        ]
         fig_corr = go.Figure(
             data=go.Heatmap(
-                z=corr_df.values,
+                z=corr_df_display.values,
                 x=corr_headers,
                 y=corr_headers,
                 colorscale='RdBu',
                 zmin=-1,
                 zmax=1,
-                text=corr_df.values.round(2),
+                text=display_text,
                 texttemplate='%{text}',
+                customdata=display_text,
+                hovertemplate='%{x} vs %{y}<br>Korelasi Pearson: %{customdata}<extra></extra>',
             )
         )
         corr_heatmap_html = _apply_layout(fig_corr, 'Matriks Korelasi Antar Variabel Numerik', '', '', height=390)
 
     # Numeric distribution plots (up to 3 key numeric columns)
     dist_charts = []
-    for col in valid_num_cols[:3]:
-        fig = px.histogram(df[[col]].dropna(), x=col, nbins=25, color_discrete_sequence=['#2563EB'])
+    eda_histogram_names = []
+    for preferred_name in ('rating', 'reviews', 'price'):
+        matched = next((c for c in df.columns if preferred_name in c.casefold()), '')
+        if matched:
+            eda_histogram_names.append(matched)
+
+    for col in eda_histogram_names:
+        values = pd.to_numeric(df[col], errors='coerce').dropna()
+        x_title = col
+        y_title = 'Count'
+        if 'rating' in col.casefold():
+            values = values.where(values.between(1, 5)).dropna()
+            if values.empty:
+                continue
+            fig = px.histogram(
+                values.to_frame(name=col),
+                x=col,
+                nbins=25,
+                color_discrete_sequence=['#2563EB'],
+                text_auto=True,
+            )
+            fig.update_xaxes(title='Rating', range=[1, 5])
+            fig.update_yaxes(title='Count')
+            title = 'Distribusi Rating'
+            x_title = 'Rating'
+        elif 'reviews' in col.casefold():
+            values = values.where(values >= 0).dropna()
+            if values.empty:
+                continue
+            max_reviews = float(values.max())
+            bin_size = 10000
+            end_edge = max(bin_size, float(np.ceil(max_reviews / bin_size) * bin_size))
+            fig = px.histogram(
+                values.to_frame(name=col),
+                x=col,
+                color_discrete_sequence=['#0EA5E9'],
+                text_auto=False,
+            )
+            fig.update_traces(
+                xbins={
+                    'start': 0,
+                    'end': end_edge,
+                    'size': bin_size,
+                },
+                hovertemplate='Interval Reviews: sekitar %{x}<br>Count: %{y}<extra></extra>',
+            )
+            fig.update_xaxes(
+                title='Reviews',
+                range=[0, end_edge],
+                tickmode='array',
+                tickvals=[0, 50000, 100000, 150000, 200000, end_edge],
+                ticktext=['0', '50K', '100K', '150K', '200K', f'{int(end_edge)}'],
+                tickfont={'size': 11, 'color': '#475569'},
+                title_font={'size': 12, 'color': '#334155'},
+                automargin=True,
+            )
+            fig.update_yaxes(
+                title='Count',
+                tickformat=',d',
+                tickfont={'size': 11, 'color': '#475569'},
+                title_font={'size': 12, 'color': '#334155'},
+                rangemode='tozero',
+                automargin=True,
+            )
+            fig.add_annotation(
+                text='Free ($0)',
+                xref='paper',
+                yref='paper',
+                x=0,
+                y=1.08,
+                showarrow=False,
+                font={'size': 11, 'color': '#475569'},
+            )
+            title = 'Distribusi Reviews'
+            x_title = 'Reviews'
+        else:
+            values = values.where(values >= 0).dropna()
+            if values.empty:
+                continue
+            max_price = float(values.max()) if not values.empty else 0.0
+            end_edge = max(401.0, float(np.ceil(max_price) + 1))
+            free_values = values.where(values == 0).dropna()
+            paid_values = values.where(values > 0).dropna()
+            fig = go.Figure()
+            paid_bins = [
+                (0.0, 2.0, 'Paid (>$0–$2)'),
+                (2.0, 5.0, 'Paid (>$2–$5)'),
+                (5.0, 10.0, 'Paid (>$5–$10)'),
+                (10.0, end_edge, 'Paid (>$10)'),
+            ]
+            bin_counts = [
+                ('Free ($0)', int(len(free_values))),
+            ]
+            for lower, upper, interval_label in paid_bins:
+                if lower == 0:
+                    bin_values = paid_values.where(paid_values > lower).where(paid_values <= upper).dropna()
+                elif upper >= end_edge:
+                    bin_values = paid_values.where(paid_values > lower).dropna()
+                else:
+                    bin_values = paid_values.where(paid_values > lower).where(paid_values <= upper).dropna()
+                bin_counts.append((interval_label, int(len(bin_values))))
+
+            fig.add_trace(go.Histogram(
+                x=[0] * int(len(free_values)),
+                y=None,
+                name='Free ($0)',
+                marker={'color': '#2563EB', 'line': {'color': '#1E40AF', 'width': 2.5}},
+                xbins={'start': -1.0, 'end': 1.0, 'size': 2},
+                opacity=1.0,
+                texttemplate='%{y}',
+                textfont={'size': 12, 'color': '#0F172A'},
+                hovertemplate='Free ($0):<br>Count: %{y} aplikasi<extra></extra>',
+            ))
+
+            for lower, upper, interval_label in paid_bins:
+                if lower == 0:
+                    bin_values = paid_values.where(paid_values > lower).where(paid_values <= upper).dropna()
+                elif upper >= end_edge:
+                    bin_values = paid_values.where(paid_values > lower).dropna()
+                else:
+                    bin_values = paid_values.where(paid_values > lower).where(paid_values <= upper).dropna()
+                if bin_values.empty:
+                    continue
+                fig.add_trace(go.Histogram(
+                    x=bin_values,
+                    name=interval_label,
+                    marker={
+                        'color': '#F97316',
+                        'line': {'color': '#C2410C', 'width': 1.2},
+                    },
+                    xbins={'start': lower, 'end': upper, 'size': upper - lower},
+                    opacity=0.95,
+                    texttemplate='%{y}',
+                    textfont={'size': 11, 'color': '#7C2D12'},
+                    hovertemplate=f'{interval_label} USD<br>Count: %{{y}} aplikasi<extra></extra>',
+                ))
+
+            tick_values = [0, 2, 5, 10, end_edge]
+            tick_text = [
+                ' $0',
+                '$2',
+                '$5',
+                '$10',
+                f'>={int(max_price)}',
+            ]
+            fig.update_xaxes(
+                title='Price (USD)',
+                range=[0, end_edge],
+                tickmode='array',
+                tickvals=tick_values,
+                ticktext=tick_text,
+                tickfont={'size': 11, 'color': '#475569'},
+                title_font={'size': 12, 'color': '#334155'},
+                automargin=True,
+                tickangle=0,
+            )
+            fig.update_yaxes(
+                title='Count',
+                tickformat=',d',
+                tickfont={'size': 11, 'color': '#475569'},
+                title_font={'size': 12, 'color': '#334155'},
+                rangemode='tozero',
+                automargin=True,
+            )
+            title = 'Distribusi Price'
+            x_title = 'Price'
+
+        fig.update_layout(
+            barmode='overlay',
+            bargap=0.04,
+            bargroupgap=0.02,
+            showlegend=True,
+            legend={
+                'orientation': 'h',
+                'yanchor': 'bottom',
+                'y': 1.02,
+                'xanchor': 'right',
+                'x': 1,
+                'font': {'size': 11, 'color': '#475569'},
+            },
+            title={'text': title, 'font': {'size': 16, 'color': '#0F172A', 'family': 'Inter, system-ui, sans-serif'}},
+            font={'size': 12, 'color': '#334155', 'family': 'Inter, system-ui, sans-serif'},
+            margin=({'l': 72, 'r': 28, 't': 64, 'b': 58} if title == 'Distribusi Price' else {'l': 58, 'r': 24, 't': 64, 'b': 58}),
+            height=360,
+            template='plotly_white',
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='#FFFFFF',
+            hoverlabel={'bgcolor': '#0F172A', 'font_color': '#FFFFFF'},
+        )
+        fig.update_xaxes(
+            title={'text': x_title, 'font': {'size': 12, 'color': '#334155'}},
+            tickfont={'size': 11, 'color': '#475569'},
+            automargin=True,
+        )
+        fig.update_yaxes(
+            title={'text': y_title, 'font': {'size': 12, 'color': '#334155'}},
+            tickfont={'size': 11, 'color': '#475569'},
+            automargin=True,
+        )
         dist_charts.append({
             'column': col,
-            'html': _apply_layout(fig, f'Distribusi {col}', col, 'Frekuensi', height=300),
+            'html': fig.to_html(
+                full_html=False,
+                include_plotlyjs=False,
+                config={'responsive': True, 'displaylogo': False, 'modeBarButtonsToRemove': ['lasso2d', 'select2d']},
+            ),
         })
 
     return {

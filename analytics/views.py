@@ -57,22 +57,19 @@ def visualizations_view(request):
 
 
 def eda_view(request):
-    """Exploratory Data Analysis (EDA) page (accessible by Viewer & Admin)."""
-    ctx = _load_active_filtered_context(request)
-    if not ctx:
+    """EDA always uses the complete cleaned dataset, independent of visualization filters."""
+    dataset = Dataset.objects.filter(is_active=True).select_related('metadata', 'analysis_config').first()
+    if not dataset:
         return render(request, 'analytics/eda.html', {'page_title': 'Exploratory Data Analysis (EDA)'})
 
-    eda = compute_eda(ctx['filtered_df'], ctx['dataset'])
+    eda_df = load_dataset_dataframe(dataset, prefer_cleaned=True)
+    eda = compute_eda(eda_df, dataset)
     return render(
         request,
         'analytics/eda.html',
         {
-            'dataset': ctx['dataset'],
-            'filter_options': ctx['filter_options'],
-            'active_filters': ctx['active_filters'],
+            'dataset': dataset,
             'eda': eda,
-            'filtered_row_count': len(ctx['filtered_df']),
-            'total_row_count': len(ctx['raw_df']),
             'page_title': 'Exploratory Data Analysis (EDA)',
         },
     )

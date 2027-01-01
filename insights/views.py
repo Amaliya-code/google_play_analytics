@@ -26,6 +26,8 @@ def business_understanding_view(request):
     bu = ensure_business_understanding(dataset, user=request.user if is_admin_user(request.user) else None)
     df = load_dataset_dataframe(dataset, prefer_cleaned=True)
     all_columns = list(df.columns)
+    filtered_ctx = _load_active_filtered_context(request)
+    evaluated_df = filtered_ctx['filtered_df'] if filtered_ctx else df
 
     if request.method == 'POST':
         if not is_admin_user(request.user):
@@ -50,6 +52,8 @@ def business_understanding_view(request):
                 target_cols = [c for c in request.POST.getlist('target_columns') if c in all_columns]
                 if not q_text:
                     messages.error(request, 'Teks pertanyaan analitik wajib diisi.')
+                elif '?' not in q_text:
+                    messages.error(request, 'Pertanyaan analitik harus ditulis dalam bentuk kalimat tanya.')
                 elif not target_cols:
                     messages.error(request, 'Pilih minimal 1 kolom dataset yang valid agar pertanyaan dapat dijawab oleh data.')
                 else:
@@ -74,7 +78,7 @@ def business_understanding_view(request):
         return redirect('insights:business_understanding')
 
     config = getattr(dataset, 'analysis_config', None)
-    evaluated_questions = evaluate_analytical_questions(df, bu, config)
+    evaluated_questions = evaluate_analytical_questions(evaluated_df, bu, config)
 
     return render(
         request,

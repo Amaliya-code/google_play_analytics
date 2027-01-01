@@ -45,7 +45,8 @@
         {% for q in evaluated_questions %}
         <div class="p-3 border rounded mb-2">
             <div class="fw-semibold small text-dark mb-1">P{{ q.order }}. {{ q.question_text }}</div>
-            <div class="small text-muted mb-1"><strong>Temuan:</strong> {{ q.answer_summary }}</div>
+            <div class="small text-muted mb-1"><strong>Hasil Analisis:</strong> {{ q.answer_summary }}</div>
+            <div class="small text-muted mb-1"><strong>Insight:</strong> {{ q.insight_text }}</div>
             <div class="small text-primary"><strong>Rekomendasi:</strong> {{ q.recommendation_text }}</div>
         </div>
         {% endfor %}
